@@ -2367,4 +2367,10 @@ Account tokens will not be viewable after saving, please make a note of them if 
   <data name="Error_PythonPackageDetailsLoadFailed" xml:space="preserve">
     <value>Could not load details for this package. Reselect to retry.</value>
   </data>
+  <data name="Label_ConfirmExitDetail_InProgress" xml:space="preserve">
+    <value>Are you sure you want to exit? Installs and updates in progress will be stopped, and running packages will be closed.</value>
+  </data>
+  <data name="Label_PackageLaunchFailed" xml:space="preserve">
+    <value>Couldn't launch package</value>
+  </data>
 </root>

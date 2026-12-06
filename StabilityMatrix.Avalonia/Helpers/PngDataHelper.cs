@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -108,12 +109,15 @@ public static class PngDataHelper
                     var smprojJson = JsonSerializer.Serialize(projectDocument, UnicodeJsonOptions);
                     var smprojChunk = BuildTextChunk("smproj", smprojJson);
 
-                    var paramsData =
+                    // A1111's format: '.' decimals in every locale, and ", " separates fields
+                    var paramsData = string.Create(
+                        CultureInfo.InvariantCulture,
                         $"{generationParameters.PositivePrompt}\nNegative prompt: {generationParameters.NegativePrompt}\n"
-                        + $"Steps: {generationParameters.Steps}, Sampler: {generationParameters.Sampler}, "
-                        + $"CFG scale: {generationParameters.CfgScale}, Seed: {generationParameters.Seed}, "
-                        + $"Size: {generationParameters.Width}x{generationParameters.Height}, "
-                        + $"Model hash: {generationParameters.ModelHash}, Model: {generationParameters.ModelName}";
+                            + $"Steps: {generationParameters.Steps}, Sampler: {generationParameters.Sampler}, "
+                            + $"CFG scale: {generationParameters.CfgScale}, Seed: {generationParameters.Seed}, "
+                            + $"Size: {generationParameters.Width}x{generationParameters.Height}, "
+                            + $"Model hash: {generationParameters.ModelHash}, Model: {generationParameters.ModelName}"
+                    );
                     var paramsChunk = BuildTextChunk("parameters", paramsData);
 
                     var paramsJson = JsonSerializer.Serialize(generationParameters, UnicodeJsonOptions);

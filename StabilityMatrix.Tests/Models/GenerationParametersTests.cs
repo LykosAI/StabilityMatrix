@@ -1,4 +1,5 @@
-﻿using StabilityMatrix.Core.Models;
+﻿using System.Globalization;
+using StabilityMatrix.Core.Models;
 
 namespace StabilityMatrix.Tests.Models;
 
@@ -215,5 +216,26 @@ public class GenerationParametersTests
             """{"model": "1234455678", "lora:aaaaaaa": "1234455678", "lora:bbbbbb": "1234455678", "lora:cccccccc": "1234455678"}""",
             fields["Hashes"]
         );
+    }
+
+    [TestMethod]
+    public void TestParse_DecimalCfgScale_UnderCommaDecimalCulture()
+    {
+        const string data = """
+            test123
+            Steps: 20, Sampler: Euler a, CFG scale: 4.5, Seed: 3589107295, Size: 1024x1028
+            """;
+
+        var previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            Assert.IsTrue(GenerationParameters.TryParse(data, out var result));
+            Assert.AreEqual(4.5, result.CfgScale);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 }

@@ -306,9 +306,13 @@ public record ImageSource : IDisposable, ITemplateKey<ImageSourceTemplateType>
         return guid;
     }
 
+    /// <summary>
+    /// The file name from <see cref="GetHashGuidFileNameCached()"/> in a ComfyUI input subfolder,
+    /// joined with '/' so a ComfyUI on any OS finds it.
+    /// </summary>
     public string GetHashGuidFileNameCached(string pathPrefix)
     {
-        return Path.Combine(pathPrefix, GetHashGuidFileNameCached());
+        return $"{pathPrefix}/{GetHashGuidFileNameCached()}";
     }
 
     /// <summary>

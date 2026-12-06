@@ -8,8 +8,6 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 ## v2.17.1
 ### Changed
 - (Internal) Updated to the .NET 10 runtime
-<<<<<<< HEAD
-=======
 ### Fixed
 - Fixed a crash when opening Stability Matrix while it was already running after an update or a restart from Settings
 - Fixed Windows notifications failing or crashing on some systems. Stability Matrix now falls back to in-app notifications
@@ -20,7 +18,6 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 - Fixed Inference's image-to-image, image-to-video, ControlNet and IP-Adapter failing with "Invalid image file" when connected to ComfyUI on Linux or macOS from Windows
 - Fixed Inference stopping new generations right after an earlier generation failed, until Stability Matrix was restarted
 - Fixed CFG scale loading wrong from an image's parameters (45 instead of 4.5) when the number format uses a decimal comma, as in German or French. Images saved with such a format now also store CFG scale in a form other programs can read
->>>>>>> 4afbf87f (Merge pull request #1486 from ionite34/fix-inference-remote-comfy-and-cfg-locale)
 
 ## v2.17.0
 > Full technical notes for this release: [docs.lykos.ai/stability-matrix/release-notes/2.17.0](https://docs.lykos.ai/stability-matrix/release-notes/2.17.0)

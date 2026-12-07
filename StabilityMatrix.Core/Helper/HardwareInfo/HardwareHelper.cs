@@ -97,11 +97,7 @@ public static partial class HardwareHelper
                 name = match.Groups[2].Value.Trim();
             }
 
-            match = Regex.Match(gpuOutput, @"prefetchable\) \[size=(\\d+)M\]");
-            if (match.Success)
-            {
-                memoryBytes = ulong.Parse(match.Groups[1].Value) * 1024 * 1024;
-            }
+            memoryBytes = TryGetVramBytes(gpuId, gpuOutput);
 
             yield return new GpuInfo
             {
@@ -109,6 +105,162 @@ public static partial class HardwareHelper
                 Name = name,
                 MemoryBytes = memoryBytes,
             };
+        }
+    }
+
+    private const string DrmClassPath = "/sys/class/drm";
+
+    /// <summary>
+    /// VRAM of the card at the given PCI slot, preferring the driver's own figure from sysfs. The PCIe
+    /// BAR shown by lspci is an address window rather than VRAM, and cards with a small aperture, such as
+    /// 256 MB on a 24 GB card, used to be tiered as Low memory because of it.
+    /// </summary>
+    internal static ulong TryGetVramBytes(string pciSlot, string? lspciVerbose, string drmRoot = DrmClassPath)
+    {
+        var fromSysfs = TryReadVramFromSysfs(pciSlot, drmRoot);
+        return fromSysfs > 0 ? fromSysfs : TryParseBarApertureBytes(lspciVerbose);
+    }
+
+    /// <summary>
+    /// Property files a driver may publish in a card's device directory to report its own memory total.
+    /// Only amdgpu has one today, and the lookup stays silent for every other driver so the caller falls
+    /// back to the aperture rather than treating the card as having no memory.
+    /// </summary>
+    private static readonly string[] DriverVramPropertyFiles = ["mem_info_vram_total"];
+
+    /// <summary>
+    /// Reads a driver-published VRAM total for the card whose device symlink resolves to the given slot.
+    /// Returns 0 when the card is bound to no driver that publishes one, the figure is unreadable, or the
+    /// slot matches nothing, so callers can fall back instead of treating it as a card with no memory.
+    /// </summary>
+    internal static ulong TryReadVramFromSysfs(string pciSlot, string drmRoot = DrmClassPath)
+    {
+        try
+        {
+            if (!OperatingSystem.IsLinux() || string.IsNullOrWhiteSpace(pciSlot))
+            {
+                return 0;
+            }
+
+            if (!Directory.Exists(drmRoot))
+            {
+                return 0;
+            }
+
+            var cards = Directory
+                .EnumerateDirectories(drmRoot, "card*")
+                .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^card\d+$"))
+                .Select(path => (Path: path, Address: TryGetDeviceAddress(path)));
+
+            if (TryMatchCardDirectory(cards, pciSlot) is not { } cardPath)
+            {
+                return 0;
+            }
+
+            foreach (var propertyFile in DriverVramPropertyFiles)
+            {
+                var vramPath = Path.Combine(cardPath, "device", propertyFile);
+                if (!File.Exists(vramPath))
+                {
+                    continue;
+                }
+
+                var bytes = TryParseVramTotal(File.ReadAllText(vramPath));
+                if (bytes > 0)
+                {
+                    return bytes;
+                }
+            }
+
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            Logger.Debug(exception, "Failed to read a driver VRAM figure for PCI slot {Slot}.", pciSlot);
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// Finds the drm card belonging to <paramref name="pciSlot"/>. lspci prints the short form
+    /// (<c>03:00.0</c>) while sysfs names the device with its PCI domain (<c>0000:03:00.0</c>), so an
+    /// exact match is tried first and a domain-less short form is matched on its suffix after that.
+    /// </summary>
+    internal static string? TryMatchCardDirectory(
+        IEnumerable<(string Path, string? Address)> cards,
+        string? pciSlot
+    )
+    {
+        if (string.IsNullOrWhiteSpace(pciSlot))
+        {
+            return null;
+        }
+
+        var slot = pciSlot.Trim();
+        var candidates = cards.ToList();
+
+        foreach (var card in candidates)
+        {
+            if (string.Equals(card.Address, slot, StringComparison.OrdinalIgnoreCase))
+            {
+                return card.Path;
+            }
+        }
+
+        foreach (var card in candidates)
+        {
+            if (
+                card.Address is { } address
+                && address.EndsWith($":{slot}", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                return card.Path;
+            }
+        }
+
+        return null;
+    }
+
+    internal static ulong TryParseVramTotal(string? text) =>
+        ulong.TryParse(text?.Trim(), out var bytes) ? bytes : 0;
+
+    /// <summary>
+    /// Largest prefetchable aperture in the lspci dump, used only when sysfs has no VRAM figure. This is
+    /// an address window rather than a memory size, so it is a rough stand-in for older drivers.
+    /// </summary>
+    internal static ulong TryParseBarApertureBytes(string? lspciVerbose)
+    {
+        if (string.IsNullOrWhiteSpace(lspciVerbose))
+        {
+            return 0;
+        }
+
+        ulong largest = 0;
+
+        foreach (Match match in Regex.Matches(lspciVerbose, @"prefetchable\) \[size=(\d+)([MG])\]"))
+        {
+            if (!ulong.TryParse(match.Groups[1].Value, out var size))
+            {
+                continue;
+            }
+
+            var bytes = match.Groups[2].Value == "G" ? size * Size.GiB : size * Size.MiB;
+            largest = Math.Max(largest, bytes);
+        }
+
+        return largest;
+    }
+
+    private static string? TryGetDeviceAddress(string cardPath)
+    {
+        try
+        {
+            var target = new DirectoryInfo(Path.Combine(cardPath, "device")).LinkTarget;
+            return string.IsNullOrWhiteSpace(target) ? null : Path.GetFileName(target.TrimEnd('/'));
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 

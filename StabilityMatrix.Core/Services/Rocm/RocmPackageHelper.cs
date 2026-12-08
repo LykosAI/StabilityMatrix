@@ -650,17 +650,16 @@ public class RocmPackageHelper : IRocmPackageHelper
         }
 
         var supportedAmdGpus = amdGpus.Where(RocmSupport.IsSupportedGpu).ToList();
-        var linuxDevice = TrySelectLinuxDevice();
-        var detectedArch = linuxDevice is null
-            ? null
-            : RocmSupport.TryGetCanonicalArchitecture(linuxDevice.GfxArch);
-        // Prefer the driver's count when it has one, since it counts GPU agents rather than adapters.
-        var driverDeviceCount = RocmArchDetector.Devices.Count;
-        var amdDeviceCount = driverDeviceCount > 0 ? driverDeviceCount : amdGpus.Count;
 
-        // The driver can resolve an architecture the adapter-name table has never heard of, so only fail
-        // when neither source produced one.
-        if (supportedAmdGpus.Count == 0 && detectedArch is null)
+        // The driver answers on both platforms: KFD topology on Linux, OpenCL on Windows. Its answer can
+        // name an architecture the adapter-name table has never heard of, which is the point of asking it.
+        var driverDevices = RocmArchDetector.Devices;
+        var supportedDriverDevices = driverDevices
+            .Where(device => RocmSupport.TryGetCanonicalArchitecture(device.GfxArch) is not null)
+            .ToList();
+
+        // Only fail when neither source produced a supported architecture.
+        if (supportedAmdGpus.Count == 0 && supportedDriverDevices.Count == 0)
         {
             return new RocmMachineState
             {
@@ -669,16 +668,62 @@ public class RocmPackageHelper : IRocmPackageHelper
             };
         }
 
-        var selectedGpu =
-            TryResolvePreferredAmdGpu(supportedAmdGpus, settingsManager.Settings.PreferredGpu)
-            ?? SelectPreferredGpu(supportedAmdGpus)
-            ?? SelectPreferredGpu(amdGpus)
-            ?? amdGpus[0];
+        var preferredAdapter = TryResolvePreferredAmdGpu(amdGpus, settingsManager.Settings.PreferredGpu);
+        var driverDevice = ChooseDriverDevice(supportedDriverDevices, preferredAdapter?.Name);
+        var detectedArch = driverDevice is null
+            ? null
+            : RocmSupport.TryGetCanonicalArchitecture(driverDevice.GfxArch);
+
+        var selectedGpu = ResolveAdapterForDevice(amdGpus, supportedAmdGpus, preferredAdapter, driverDevice);
+
         var runtimeGfxArch =
             detectedArch
-            ?? RocmSupport.TryGetCanonicalArchitecture(selectedGpu.GetAmdGfxArch())
+            ?? (
+                selectedGpu is null
+                    ? null
+                    : RocmSupport.TryGetCanonicalArchitecture(selectedGpu.GetAmdGfxArch())
+            )
             ?? GetSupportedFallbackGfxArch(supportedAmdGpus);
+
+        if (!string.IsNullOrWhiteSpace(runtimeGfxArch))
+        {
+            Logger.Info(
+                "ROCm machine state: arch {GfxArch} from {Source}, adapter {Adapter}, {DeviceCount} supported device(s) of {ReportedCount} reported.",
+                runtimeGfxArch,
+                driverDevice?.Source ?? "adapter name table",
+                selectedGpu?.Name ?? "none",
+                supportedDriverDevices.Count,
+                driverDevices.Count
+            );
+        }
+
         var isCompatible = !string.IsNullOrWhiteSpace(runtimeGfxArch);
+
+        if (isCompatible)
+        {
+            Logger.Info(
+                "ROCm machine state: arch {GfxArch} from {Source}, adapter {Adapter}, {DeviceCount} AMD device(s) reported by the driver, {DetectedCount} supported.",
+                runtimeGfxArch,
+                driverDevice?.Source ?? "adapter name table",
+                selectedGpu?.Name ?? "none",
+                driverDevices.Count,
+                supportedDriverDevices.Count
+            );
+
+            var architectures = supportedDriverDevices
+                .Select(device => device.GfxArch)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (architectures.Count > 1)
+            {
+                Logger.Info(
+                    "ROCm: several supported architectures are present ({Architectures}); only {Chosen} receives a device package.",
+                    string.Join(", ", architectures),
+                    runtimeGfxArch
+                );
+            }
+        }
 
         return new RocmMachineState
         {
@@ -688,35 +733,102 @@ public class RocmPackageHelper : IRocmPackageHelper
                 : "No supported AMD GFX architecture could be resolved for ROCm.",
             SelectedGpu = selectedGpu,
             RuntimeGfxArch = runtimeGfxArch,
-            AmdDeviceCount = amdDeviceCount,
-            DeviceIndex = linuxDevice?.DeviceIndex,
+            AmdDeviceCount = driverDevices.Count > 0 ? driverDevices.Count : amdGpus.Count,
+            DeviceIndex = driverDevice?.DeviceIndex,
         };
     }
 
     /// <summary>
-    /// ISA target of the GPU the kernel reports through KFD, or null when KFD is unavailable or reports
-    /// nothing supported. The driver's answer takes precedence over the adapter-name table on Linux.
+    /// Device the install should target: the one whose board name matches the preferred adapter, otherwise
+    /// the one with the most compute units. Deterministic, and never null when the list is not empty, so an
+    /// APU reporting more shared memory than a card has VRAM cannot win on memory alone.
     /// </summary>
-    private static RocmDetectedDevice? TrySelectLinuxDevice()
+    internal static RocmDetectedDevice? ChooseDriverDevice(
+        IReadOnlyList<RocmDetectedDevice> devices,
+        string? preferredAdapterName
+    )
     {
-        if (!OperatingSystem.IsLinux())
+        if (devices.Count == 0)
         {
             return null;
         }
 
-        var supportedDevices = RocmArchDetector
-            .Devices.Where(device => RocmSupport.TryGetCanonicalArchitecture(device.GfxArch) is not null)
-            .ToList();
+        if (!string.IsNullOrWhiteSpace(preferredAdapterName))
+        {
+            var matches = devices
+                .Where(device => BoardNameMatches(device.BoardName, preferredAdapterName))
+                .ToList();
 
-        return RocmArchDetector.SelectPreferred(supportedDevices);
+            if (matches.Count == 1)
+            {
+                return matches[0];
+            }
+        }
+
+        return devices
+            .OrderByDescending(device => device.ComputeUnits)
+            .ThenBy(device => device.DeviceIndex)
+            .First();
     }
 
     /// <summary>
-    /// Picks between candidate adapters when the user has no preference: the one with the most memory,
-    /// which separates a discrete card from an APU's shared carveout.
+    /// Adapter belonging to the chosen device, for the state record: by board name, then the user's
+    /// preference, then the device's position among the AMD adapters, then the first supported adapter.
     /// </summary>
-    internal static GpuInfo? SelectPreferredGpu(IEnumerable<GpuInfo> candidates) =>
-        candidates.OrderByDescending(gpu => gpu.MemoryBytes).FirstOrDefault();
+    internal static GpuInfo? ResolveAdapterForDevice(
+        IReadOnlyList<GpuInfo> amdGpus,
+        IReadOnlyList<GpuInfo> supportedAmdGpus,
+        GpuInfo? preferredAdapter,
+        RocmDetectedDevice? device
+    )
+    {
+        if (device?.BoardName is { } boardName)
+        {
+            var named = amdGpus.Where(gpu => BoardNameMatches(boardName, gpu.Name)).ToList();
+            if (named.Count == 1)
+            {
+                return named[0];
+            }
+        }
+
+        if (preferredAdapter is not null)
+        {
+            return preferredAdapter;
+        }
+
+        if (device is not null && device.DeviceIndex >= 0 && device.DeviceIndex < amdGpus.Count)
+        {
+            return amdGpus[device.DeviceIndex];
+        }
+
+        return supportedAmdGpus.FirstOrDefault() ?? amdGpus.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Compares a driver board name with an adapter name: normalised containment in either direction, so a
+    /// board pairs with itself and nothing else. Vendor words alone never pair two boards, and lspci's extra
+    /// tokens simply fail to pair, which falls back to position.
+    /// </summary>
+    internal static bool BoardNameMatches(string? boardName, string? adapterName)
+    {
+        static string Normalize(string value) =>
+            new(value.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+        if (string.IsNullOrWhiteSpace(boardName) || string.IsNullOrWhiteSpace(adapterName))
+        {
+            return false;
+        }
+
+        var board = Normalize(boardName);
+        var adapter = Normalize(adapterName);
+        if (board.Length == 0 || adapter.Length == 0)
+        {
+            return false;
+        }
+
+        return board.Contains(adapter, StringComparison.Ordinal)
+            || adapter.Contains(board, StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// Returns AMD GPUs from Stability Matrix's internal hardware model.

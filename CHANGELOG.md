@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 - Fixed a startup crash when the library's drive is connected but can't be read
 - Fixed Inference's image-to-image, image-to-video, ControlNet and IP-Adapter failing with "Invalid image file" when connected to ComfyUI on Linux or macOS from Windows
 - Fixed Inference stopping new generations right after an earlier generation failed, until Stability Matrix was restarted
+- Fixed the Civitai model browser's image viewer showing no prompt or generation settings for any image, with its info button greyed out
 - Fixed CFG scale loading wrong from an image's parameters (45 instead of 4.5) when the number format uses a decimal comma, as in German or French. Images saved with such a format now also store CFG scale in a form other programs can read
 
 ## v2.17.0

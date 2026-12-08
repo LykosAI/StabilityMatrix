@@ -333,7 +333,6 @@ public sealed class App : Application
             }
             else if (Compat.IsLinux)
             {
-                // For Chinese locales, prioritize CJK-capable fonts first
                 if (Cultures.Current?.Name is "zh-Hans" or "zh-Hant")
                 {
                     // Common Chinese fonts on Linux systems
@@ -342,16 +341,13 @@ public sealed class App : Application
                     fonts.Add("Source Han Sans");
                     fonts.Add("WenQuanYi Micro Hei");
                     fonts.Add("WenQuanYi Zen Hei");
+                    fonts.Add(FontFamily.Default.Name);
+
+                    return new FontFamily(string.Join(",", fonts));
                 }
 
-                // Add common Linux fonts
-                fonts.Add("Ubuntu");
-                fonts.Add("DejaVu Sans");
-
-                // Fallback to system default
-                fonts.Add(FontFamily.Default.Name);
-
-                return new FontFamily(string.Join(",", fonts));
+                // Distro default fonts vary (often DejaVu Sans), so use the Inter bundled by WithInterFont().
+                return new FontFamily("fonts:Inter#Inter");
             }
             else
             {

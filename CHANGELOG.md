@@ -7,12 +7,9 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 
 ## v2.17.1
 ### Changed
-<<<<<<< HEAD
-=======
 - Exiting while a package install or update is in progress now asks for confirmation first
 - On Linux, Stability Matrix now exits with a clear message when no display is available, instead of crashing
 - On Linux, the interface now uses the bundled Inter font instead of the distro's default sans font, for a consistent look across distros
->>>>>>> bde85bc0 (Merge pull request #1491 from ionite34/fix/linux-default-font-inter)
 - (Internal) Updated to the .NET 10 runtime
 ### Fixed
 - Fixed a crash when opening Stability Matrix while it was already running after an update or a restart from Settings

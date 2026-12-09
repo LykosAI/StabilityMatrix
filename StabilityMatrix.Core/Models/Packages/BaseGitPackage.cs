@@ -973,7 +973,9 @@ public abstract class BaseGitPackage : BasePackage
         {
             TorchIndex.Cpu => "cpu",
             TorchIndex.Cuda => cudaIndex,
-            TorchIndex.Rocm => rocmIndex,
+            // The PyTorch ROCm feeds carry Linux wheels only; Windows ROCm is installed by the helper from
+            // AMD's feed, so a Rocm request that reaches here on Windows falls through to the CPU index.
+            TorchIndex.Rocm when Compat.IsLinux => rocmIndex,
             TorchIndex.Mps => "cpu",
             TorchIndex.Zluda => cudaIndex,
             TorchIndex.Ipex => xpuIndex,

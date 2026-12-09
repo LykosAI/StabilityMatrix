@@ -493,6 +493,17 @@ public class ComfyUI(
                 ?? HardwareHelper.HasLegacyNvidiaGpu()
             );
 
+        // ROCm was selected but this machine cannot use it. Refuse here rather than continuing: the generic
+        // torch step below would otherwise carry a Linux-only ROCm index and quietly install a CPU build,
+        // which looks like a successful ROCm install to anyone reading the log.
+        if (torchIndex == TorchIndex.Rocm && !HasRocmSupport())
+        {
+            throw new InvalidOperationException(
+                GetRocmCompatibility().FailureReason
+                    ?? "This machine cannot use ROCm, so the ROCm torch build cannot be installed."
+            );
+        }
+
         if (torchIndex == TorchIndex.Rocm && HasRocmSupport())
         {
             // Torch installs first so the requirements below cannot resolve a CUDA build from PyPI.

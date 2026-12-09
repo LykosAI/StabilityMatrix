@@ -360,17 +360,6 @@ public class RocmPackageHelper : IRocmPackageHelper
 
         var target = RocmSupport.ResolveTarget(state.RuntimeGfxArch, profile.Index);
 
-        // AMD's feeds select device code through a per-architecture extra; the upstream PyTorch feeds
-        // either ship one multi-architecture wheel (e.g: 7.2) or explicitly force-installs all device extras (e.g 7.14),
-        // so an index without device extras is still installable.
-        if (target.SupportsDeviceExtras && string.IsNullOrWhiteSpace(target.DeviceExtra))
-        {
-            throw new InvalidOperationException(
-                $"No ROCm device package is available for '{state.RuntimeGfxArch ?? "unknown"}' "
-                    + $"on the {target.IndexKind} index."
-            );
-        }
-
         var installConfig = profile.InstallConfig;
         var indexUrl = target.IndexUrl;
         var usesNightlyIndex = target.IndexKind == RocmIndexKind.AmdNightly;

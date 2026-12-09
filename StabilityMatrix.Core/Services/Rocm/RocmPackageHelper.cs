@@ -131,8 +131,8 @@ public class RocmPackageHelper : IRocmPackageHelper
             return new Dictionary<string, string>();
 
         var helperEnvironment = BuildHelperLaunchEnvironment(runtimeContext, profile);
-        var packageEnvironment =
-            profile.ExtraEnvironmentFactory?.Invoke(runtimeContext) ?? new Dictionary<string, string>();
+        var packageEnvironment = profile.ExtraEnvironmentFactory?.Invoke(runtimeContext)
+            ?? new Dictionary<string, string>();
 
         var mergedEnvironment = MergeLaunchEnvironment(
             helperEnvironment,
@@ -786,8 +786,7 @@ public class RocmPackageHelper : IRocmPackageHelper
 
         var selectedGpu = ResolveAdapterForDevice(amdGpus, supportedAmdGpus, preferredAdapter, driverDevice);
 
-        var runtimeGfxArch =
-            detectedArch
+        var runtimeGfxArch = detectedArch
             ?? (
                 selectedGpu is null
                     ? null

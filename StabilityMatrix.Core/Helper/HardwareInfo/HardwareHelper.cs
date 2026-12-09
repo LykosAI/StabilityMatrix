@@ -19,7 +19,8 @@ public static partial class HardwareHelper
     private static IReadOnlyList<GpuInfo>? cachedGpuInfos;
     private static readonly object cachedGpuInfosLock = new();
 
-    private static readonly Lazy<IHardwareInfo> HardwareInfoLazy = new(() => new Hardware.Info.HardwareInfo()
+    private static readonly Lazy<IHardwareInfo> HardwareInfoLazy = new(() =>
+        new Hardware.Info.HardwareInfo()
     );
 
     public static IHardwareInfo HardwareInfo => HardwareInfoLazy.Value;
@@ -337,6 +338,7 @@ public static partial class HardwareHelper
                                     Name = gpu.Name,
                                     Index = index,
                                     MemoryBytes = gpu.MemoryBytes,
+                                    ComputeCapability = gpu.ComputeCapability,
                                 }
                         );
 

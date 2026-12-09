@@ -883,31 +883,9 @@ public class RocmPackageHelper : IRocmPackageHelper
         return supportedAmdGpus.FirstOrDefault() ?? amdGpus.FirstOrDefault();
     }
 
-    /// <summary>
-    /// Compares a driver board name with an adapter name: normalised containment in either direction, so a
-    /// board pairs with itself and nothing else. Vendor words alone never pair two boards, and lspci's extra
-    /// tokens simply fail to pair, which falls back to position.
-    /// </summary>
-    internal static bool BoardNameMatches(string? boardName, string? adapterName)
-    {
-        static string Normalize(string value) =>
-            new(value.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
-
-        if (string.IsNullOrWhiteSpace(boardName) || string.IsNullOrWhiteSpace(adapterName))
-        {
-            return false;
-        }
-
-        var board = Normalize(boardName);
-        var adapter = Normalize(adapterName);
-        if (board.Length == 0 || adapter.Length == 0)
-        {
-            return false;
-        }
-
-        return board.Contains(adapter, StringComparison.Ordinal)
-            || adapter.Contains(board, StringComparison.Ordinal);
-    }
+    /// <summary>Board name pairing, shared with the hardware helpers so both answer the same question.</summary>
+    internal static bool BoardNameMatches(string? boardName, string? adapterName) =>
+        RocmSupport.BoardNamesMatch(boardName, adapterName);
 
     /// <summary>
     /// Returns AMD GPUs from Stability Matrix's internal hardware model.

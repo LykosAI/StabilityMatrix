@@ -8,6 +8,7 @@ using Microsoft.Win32;
 using NLog;
 using StabilityMatrix.Core.Extensions;
 using StabilityMatrix.Core.Models.Rocm;
+using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Core.Helper.HardwareInfo;
 
@@ -472,11 +473,35 @@ public static partial class HardwareHelper
         return IterGpuInfo().Any(gpu => gpu.IsAmd);
     }
 
-    public static bool HasRocmSupportedGpu() => IterGpuInfo().Any(RocmSupport.IsSupportedGpu);
+    public static bool HasRocmSupportedGpu() => GetRocmSupportedGpu() is not null;
 
+    /// <summary>
+    /// Adapter the ROCm helper would install for: one the adapter-name table recognises, or, when the table
+    /// does not know a card the driver can name, the adapter that driver device belongs to. Without the
+    /// second half a newly released GPU would be offered DirectML or ZLUDA while the helper would happily
+    /// have installed ROCm for it.
+    /// </summary>
     public static GpuInfo? GetRocmSupportedGpu()
     {
-        return IterGpuInfo().FirstOrDefault(RocmSupport.IsSupportedGpu);
+        var gpus = IterGpuInfo().ToList();
+
+        if (gpus.FirstOrDefault(RocmSupport.IsSupportedGpu) is { } byNameTable)
+        {
+            return byNameTable;
+        }
+
+        var detected = RocmArchDetector
+            .Devices.Where(device => RocmSupport.IsSupportedArchitecture(device.GfxArch))
+            .ToList();
+
+        if (detected.Count == 0)
+        {
+            return null;
+        }
+
+        return gpus.FirstOrDefault(gpu =>
+            gpu.IsAmd && detected.Any(device => RocmSupport.BoardNamesMatch(device.BoardName, gpu.Name))
+        );
     }
 
     public static bool HasIntelGpu() => IterGpuInfo().Any(gpu => gpu.IsIntel);

@@ -825,8 +825,10 @@ public class RocmPackageHelperTests
     [DataRow("AMD Radeon RX 7900 XTX", "Navi 31 [Radeon RX 7900 XTX]", false)]
     [DataRow(null, "AMD Radeon AI PRO R9700", false)]
     [DataRow("AMD Radeon AI PRO R9700", null, false)]
-    public void BoardNameMatches_PairsOnlyTheSameBoard(string? boardName, string? adapterName, bool expected)
+    public void BoardNamesMatch_PairsOnlyTheSameBoard(string? boardName, string? adapterName, bool expected)
     {
+        // One implementation, used by the ROCm helper and the hardware helpers alike.
+        Assert.AreEqual(expected, RocmSupport.BoardNamesMatch(boardName, adapterName));
         Assert.AreEqual(expected, RocmPackageHelper.BoardNameMatches(boardName, adapterName));
     }
 }

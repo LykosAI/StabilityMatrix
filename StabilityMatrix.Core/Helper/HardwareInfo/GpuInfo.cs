@@ -1,4 +1,5 @@
 ﻿using StabilityMatrix.Core.Models.Rocm;
+using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Core.Helper.HardwareInfo;
 
@@ -64,7 +65,17 @@ public record GpuInfo
 
     public bool IsRocmSupportedGpu()
     {
-        return RocmSupport.IsSupportedGpu(this);
+        if (RocmSupport.IsSupportedGpu(this))
+        {
+            return true;
+        }
+
+        // The adapter-name table may not know a card the driver can name.
+        return IsAmd
+            && RocmArchDetector.Devices.Any(device =>
+                RocmSupport.IsSupportedArchitecture(device.GfxArch)
+                && RocmSupport.BoardNamesMatch(device.BoardName, Name)
+            );
     }
 
     public bool IsAmd => Name?.Contains("amd", StringComparison.OrdinalIgnoreCase) ?? false;

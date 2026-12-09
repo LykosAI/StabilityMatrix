@@ -115,6 +115,32 @@ public static partial class RocmSupport
     private static partial Regex GfxArchPattern();
 
     /// <summary>
+    /// Compares a driver board name with an adapter name: normalised containment in either direction, so a
+    /// board pairs with itself and nothing else. Vendor words alone never pair two boards, and lspci's extra
+    /// tokens simply fail to pair, which leaves the caller to fall back to position.
+    /// </summary>
+    public static bool BoardNamesMatch(string? boardName, string? adapterName)
+    {
+        static string Normalize(string value) =>
+            new(value.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+        if (string.IsNullOrWhiteSpace(boardName) || string.IsNullOrWhiteSpace(adapterName))
+        {
+            return false;
+        }
+
+        var board = Normalize(boardName);
+        var adapter = Normalize(adapterName);
+        if (board.Length == 0 || adapter.Length == 0)
+        {
+            return false;
+        }
+
+        return board.Contains(adapter, StringComparison.Ordinal)
+            || adapter.Contains(board, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// True for an architecture this build carries feature knowledge about, which is what decides the
     /// environment defaults, the AOTriton list and the index choice. An unknown architecture is not
     /// rejected, it simply takes the conservative path and is reported as unverified.

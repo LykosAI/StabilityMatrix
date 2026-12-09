@@ -115,6 +115,21 @@ public static partial class RocmSupport
     private static partial Regex GfxArchPattern();
 
     /// <summary>
+    /// Integrated GPUs AMD never shipped a usable ROCm path for: the Vega iGPUs and the two-compute-unit
+    /// RDNA2 parts (Radeon Graphics 2 CU, Radeon 610M). They are detected and named like any other device,
+    /// but there is no point installing device code for them, so they are refused rather than attempted.
+    /// A machine that also has a discrete card defers to that card instead.
+    /// </summary>
+    public static bool IsWeakIntegratedArchitecture(string? gfxArch)
+    {
+        return TryGetCanonicalArchitecture(gfxArch) switch
+        {
+            "gfx902" or "gfx909" or "gfx90c" or "gfx1036" or "gfx1037" => true,
+            _ => false,
+        };
+    }
+
+    /// <summary>
     /// Compares a driver board name with an adapter name: normalised containment in either direction, so a
     /// board pairs with itself and nothing else. Vendor words alone never pair two boards, and lspci's extra
     /// tokens simply fail to pair, which leaves the caller to fall back to position.

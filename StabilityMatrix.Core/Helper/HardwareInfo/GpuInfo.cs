@@ -74,6 +74,7 @@ public record GpuInfo
         return IsAmd
             && RocmArchDetector.Devices.Any(device =>
                 RocmSupport.IsSupportedArchitecture(device.GfxArch)
+                && !RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch)
                 && RocmSupport.BoardNamesMatch(device.BoardName, Name)
             );
     }

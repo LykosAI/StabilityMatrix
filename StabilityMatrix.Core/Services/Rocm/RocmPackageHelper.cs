@@ -753,9 +753,31 @@ public class RocmPackageHelper : IRocmPackageHelper
         // The driver answers on both platforms: KFD topology on Linux, OpenCL on Windows. Its answer can
         // name an architecture the adapter-name table has never heard of, which is the point of asking it.
         var driverDevices = RocmArchDetector.Devices;
-        var supportedDriverDevices = driverDevices
-            .Where(device => RocmSupport.TryGetCanonicalArchitecture(device.GfxArch) is not null)
+        var supportedDriverDevices = GetRocmCapableDevices(driverDevices);
+
+        // A weak integrated part is named and then refused outright. There is no device code worth
+        // installing for a Vega iGPU or a two-compute-unit RDNA2 part, and if a discrete card were present
+        // it would already be in the candidate list, so reaching this point means it is the only option.
+        var weakDevices = driverDevices
+            .Where(device => RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch))
             .ToList();
+        if (supportedDriverDevices.Count == 0 && weakDevices.Count > 0)
+        {
+            var described = string.Join(
+                ", ",
+                weakDevices.Select(device =>
+                    $"{RocmSupport.TryGetCanonicalArchitecture(device.GfxArch)} ({device.ComputeUnits} units, {device.BoardName ?? "no board name"})"
+                )
+            );
+
+            return new RocmMachineState
+            {
+                IsCompatible = false,
+                FailureReason =
+                    $"Only an integrated GPU without practical ROCm support was detected: {described}. "
+                    + "ROCm is not offered for this part; use the DirectML or ZLUDA package instead.",
+            };
+        }
 
         // Only fail when neither source produced a supported architecture.
         if (supportedAmdGpus.Count == 0 && supportedDriverDevices.Count == 0)
@@ -918,6 +940,16 @@ public class RocmPackageHelper : IRocmPackageHelper
 
         return supportedAmdGpus.FirstOrDefault() ?? amdGpus.FirstOrDefault();
     }
+
+    /// <summary>
+    /// Driver devices worth installing ROCm for: well-formed gfx targets that are not weak integrated parts.
+    /// Shared so the installer, the machine state and the hardware helpers all answer the same question.
+    /// </summary>
+    internal static List<RocmDetectedDevice> GetRocmCapableDevices(IEnumerable<RocmDetectedDevice> devices) =>
+        devices
+            .Where(device => RocmSupport.TryGetCanonicalArchitecture(device.GfxArch) is not null)
+            .Where(device => !RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch))
+            .ToList();
 
     /// <summary>Board name pairing, shared with the hardware helpers so both answer the same question.</summary>
     internal static bool BoardNameMatches(string? boardName, string? adapterName) =>

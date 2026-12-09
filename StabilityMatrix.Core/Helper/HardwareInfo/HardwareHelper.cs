@@ -492,6 +492,7 @@ public static partial class HardwareHelper
 
         var detected = RocmArchDetector
             .Devices.Where(device => RocmSupport.IsSupportedArchitecture(device.GfxArch))
+            .Where(device => !RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch))
             .ToList();
 
         if (detected.Count == 0)

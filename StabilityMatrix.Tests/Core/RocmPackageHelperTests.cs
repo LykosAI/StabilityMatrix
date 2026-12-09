@@ -819,6 +819,52 @@ public class RocmPackageHelperTests
         );
     }
 
+    [DataTestMethod]
+    [DataRow("gfx902", true)]
+    [DataRow("gfx909", true)]
+    [DataRow("gfx90c", true)]
+    [DataRow("gfx1036", true)]
+    [DataRow("gfx1037", true)]
+    [DataRow(" gfx1036 ", true)]
+    [DataRow("gfx1103", false)]
+    [DataRow("gfx1201", false)]
+    [DataRow("gfx1300", false)]
+    [DataRow(null, false)]
+    [DataRow("AMD Radeon(TM) Graphics", false)]
+    public void RocmSupport_WeakIntegratedArchitectures_AreRefused(string? gfxArch, bool expected)
+    {
+        Assert.AreEqual(expected, RocmSupport.IsWeakIntegratedArchitecture(gfxArch));
+    }
+
+    [TestMethod]
+    public void GetRocmCapableDevices_DropsTheWeakIntegratedPart_AndKeepsTheDiscreteCard()
+    {
+        RocmDetectedDevice weak = new()
+        {
+            GfxArch = "gfx1036",
+            DeviceIndex = 0,
+            ComputeUnits = 2,
+            BoardName = "AMD Radeon(TM) Graphics",
+            Source = "opencl",
+        };
+        RocmDetectedDevice discrete = new()
+        {
+            GfxArch = "gfx1201",
+            DeviceIndex = 1,
+            ComputeUnits = 32,
+            BoardName = "AMD Radeon AI PRO R9700",
+            Source = "opencl",
+        };
+
+        // Combined: the discrete card is the only candidate, so selection cannot land on the APU.
+        var combined = RocmPackageHelper.GetRocmCapableDevices([weak, discrete]);
+        Assert.AreEqual(1, combined.Count);
+        Assert.AreEqual("gfx1201", combined[0].GfxArch);
+
+        // Alone: nothing is left to install for, which is what forces the refusal.
+        Assert.AreEqual(0, RocmPackageHelper.GetRocmCapableDevices([weak]).Count);
+    }
+
     [TestMethod]
     public void ResolveAdapterForDevice_PrefersTheBoardName_WhenTwoAdaptersShareIt()
     {

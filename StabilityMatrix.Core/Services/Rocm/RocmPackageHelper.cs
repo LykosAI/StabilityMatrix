@@ -45,14 +45,42 @@ public class RocmPackageHelper : IRocmPackageHelper
 
     private readonly ISettingsManager settingsManager;
 
-    // Hardware enumeration is expensive and GPU state does not change during a session.
-    // Cache the resolved machine state once per singleton lifetime.
-    private readonly Lazy<RocmMachineState> machineState;
+    // Hardware enumeration is expensive, so the resolved state is kept. It is also keyed on the preferred
+    // GPU, because that preference is one of its inputs: the picker in Settings changes it mid-session, and
+    // an install started afterwards has to use the newly chosen card rather than the one resolved at launch.
+    private readonly object machineStateLock = new();
+    private RocmMachineState? cachedMachineState;
+    private string? cachedMachineStatePreference;
 
     public RocmPackageHelper(ISettingsManager settingsManager)
     {
         this.settingsManager = settingsManager;
-        machineState = new Lazy<RocmMachineState>(ResolveMachineState);
+    }
+
+    /// <summary>
+    /// The machine state for the current preferred GPU, re-resolved whenever that preference changes.
+    /// </summary>
+    private RocmMachineState MachineState
+    {
+        get
+        {
+            // Index as well as name: two adapters can carry the same name, and switching between them is a
+            // real change of input even though the name alone would look identical.
+            var preference = settingsManager.Settings.PreferredGpu is { } preferredGpu
+                ? $"{preferredGpu.Index}:{preferredGpu.Name}"
+                : null;
+
+            lock (machineStateLock)
+            {
+                if (cachedMachineState is null || cachedMachineStatePreference != preference)
+                {
+                    cachedMachineState = ResolveMachineState();
+                    cachedMachineStatePreference = preference;
+                }
+
+                return cachedMachineState;
+            }
+        }
     }
 
     /// <summary>
@@ -69,7 +97,7 @@ public class RocmPackageHelper : IRocmPackageHelper
     /// </summary>
     private RocmRuntimeContext ResolveRuntimeContext()
     {
-        var state = machineState.Value;
+        var state = MachineState;
         if (!state.IsCompatible)
         {
             return new RocmRuntimeContext
@@ -146,7 +174,7 @@ public class RocmPackageHelper : IRocmPackageHelper
         CancellationToken cancellationToken = default
     )
     {
-        var state = machineState.Value;
+        var state = MachineState;
         var target = RocmSupport.ResolveTarget(state.RuntimeGfxArch);
 
         if (!target.SupportsSdkDevel)
@@ -266,7 +294,7 @@ public class RocmPackageHelper : IRocmPackageHelper
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var target = RocmSupport.ResolveTarget(machineState.Value.RuntimeGfxArch, profile.Index);
+        var target = RocmSupport.ResolveTarget(MachineState.RuntimeGfxArch, profile.Index);
         List<(string Name, string Version)> installed = [];
 
         foreach (var packageName in RocmTorchPackageNames)
@@ -322,7 +350,7 @@ public class RocmPackageHelper : IRocmPackageHelper
         CancellationToken cancellationToken = default
     )
     {
-        var state = machineState.Value;
+        var state = MachineState;
         if (!state.IsCompatible)
         {
             throw new InvalidOperationException(
@@ -686,7 +714,7 @@ public class RocmPackageHelper : IRocmPackageHelper
     /// </summary>
     private RocmCompatibilityResult BuildCompatibilityResult()
     {
-        var state = machineState.Value;
+        var state = MachineState;
 
         return new RocmCompatibilityResult
         {

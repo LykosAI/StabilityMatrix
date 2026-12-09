@@ -864,8 +864,17 @@ public class RocmPackageHelper : IRocmPackageHelper
         if (device?.BoardName is { } boardName)
         {
             var named = amdGpus.Where(gpu => BoardNameMatches(boardName, gpu.Name)).ToList();
-            if (named.Count == 1)
+
+            // More than one adapter can carry the same board name, for instance when the same card appears
+            // twice in the display class. Requiring exactly one match used to fall through to a positional
+            // guess, which is how a device on gfx1201 ended up labelled with an unrelated APU.
+            if (named.Count > 0)
             {
+                if (preferredAdapter is not null && named.Contains(preferredAdapter))
+                {
+                    return preferredAdapter;
+                }
+
                 return named[0];
             }
         }
@@ -875,10 +884,9 @@ public class RocmPackageHelper : IRocmPackageHelper
             return preferredAdapter;
         }
 
-        if (device is not null && device.DeviceIndex >= 0 && device.DeviceIndex < amdGpus.Count)
-        {
-            return amdGpus[device.DeviceIndex];
-        }
+        // No positional fallback on purpose. RocmDetectedDevice.DeviceIndex is a position in the driver's
+        // device list, and the adapter list is a different list in a different order, so indexing one with
+        // the other only produces a confident wrong answer.
 
         return supportedAmdGpus.FirstOrDefault() ?? amdGpus.FirstOrDefault();
     }

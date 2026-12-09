@@ -811,10 +811,58 @@ public class RocmPackageHelperTests
             RocmPackageHelper.ResolveAdapterForDevice(amdAdapters, amdAdapters, amdAdapters[1], unnamed)?.Name
         );
 
-        // Neither, so the device's position among the AMD adapters decides.
+        // Neither, so the first supported adapter stands in. It is deliberately not chosen by device index:
+        // that index belongs to the driver's list, not to the adapters.
         Assert.AreEqual(
             "AMD Radeon AI PRO R9700",
             RocmPackageHelper.ResolveAdapterForDevice(amdAdapters, amdAdapters, null, unnamed)?.Name
+        );
+    }
+
+    [TestMethod]
+    public void ResolveAdapterForDevice_PrefersTheBoardName_WhenTwoAdaptersShareIt()
+    {
+        // The card is listed twice, and an APU sits between the entries. The device reports the card's board
+        // name and the driver's index of 1, which used to select the APU by position.
+        GpuInfo[] amdAdapters =
+        [
+            new()
+            {
+                Index = 1,
+                Name = "AMD Radeon AI PRO R9700",
+                MemoryBytes = 32UL * Size.GiB,
+            },
+            new()
+            {
+                Index = 4,
+                Name = "AMD Radeon 890M Graphics",
+                MemoryBytes = 16UL * Size.GiB,
+            },
+            new()
+            {
+                Index = 5,
+                Name = "AMD Radeon AI PRO R9700",
+                MemoryBytes = 32UL * Size.GiB,
+            },
+        ];
+        RocmDetectedDevice device = new()
+        {
+            GfxArch = "gfx1201",
+            DeviceIndex = 1,
+            ComputeUnits = 32,
+            BoardName = "AMD Radeon AI PRO R9700",
+            Source = "opencl",
+        };
+
+        Assert.AreEqual(
+            "AMD Radeon AI PRO R9700",
+            RocmPackageHelper.ResolveAdapterForDevice(amdAdapters, amdAdapters, null, device)?.Name
+        );
+
+        // The preference still wins among the matching entries.
+        Assert.AreEqual(
+            5,
+            RocmPackageHelper.ResolveAdapterForDevice(amdAdapters, amdAdapters, amdAdapters[2], device)?.Index
         );
     }
 

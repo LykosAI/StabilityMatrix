@@ -36,6 +36,51 @@ public class RocmPackageHelperTests
         Assert.AreEqual("gfx906", canonicalArch);
     }
 
+    [DataTestMethod]
+    [DataRow("gfx1201", "gfx1201")]
+    [DataRow(" GFX1100 ", "gfx1100")]
+    [DataRow("gfx90a", "gfx90a")]
+    [DataRow("gfx1300", "gfx1300")]
+    [DataRow("gfx1250", "gfx1250")]
+    [DataRow("gfx", null)]
+    [DataRow("gfx12zz", null)]
+    [DataRow("gfx12011", null)]
+    [DataRow("AMD Radeon RX 7900 XTX", null)]
+    [DataRow(null, null)]
+    public void RocmSupport_TryGetCanonicalArchitecture_AcceptsAnyWellFormedTarget(
+        string? gfxArch,
+        string? expected
+    )
+    {
+        Assert.AreEqual(expected, RocmSupport.TryGetCanonicalArchitecture(gfxArch));
+    }
+
+    [DataTestMethod]
+    [DataRow("gfx1201", true)]
+    [DataRow("gfx1103", true)]
+    [DataRow("gfx1150", true)]
+    [DataRow("gfx906", true)]
+    [DataRow("gfx1300", false)]
+    [DataRow("gfx1250", false)]
+    [DataRow(null, false)]
+    public void RocmSupport_IsKnownArchitecture_SeparatesFeatureKnowledgeFromIdentification(
+        string? gfxArch,
+        bool expected
+    )
+    {
+        Assert.AreEqual(expected, RocmSupport.IsKnownArchitecture(gfxArch));
+    }
+
+    [TestMethod]
+    public void RocmSupport_SupportedArchitectureFollowsTheReportedTarget()
+    {
+        // A card the build has never seen is identified and installable, but carries no feature knowledge.
+        Assert.IsTrue(RocmSupport.IsSupportedArchitecture("gfx1300"));
+        Assert.IsFalse(RocmSupport.IsKnownArchitecture("gfx1300"));
+        Assert.IsFalse(RocmSupport.SupportsFusedSdpa("gfx1300"));
+        Assert.IsFalse(RocmSupport.UsesNightlyMultiArchPythonPackageIndex("gfx1300"));
+    }
+
     [TestMethod]
     public void IsUsableRocmTorchBuild_ReturnsTrue_WhenHipMetadataExists()
     {
@@ -374,12 +419,25 @@ public class RocmPackageHelperTests
     }
 
     [TestMethod]
-    public void ResolveTarget_UnsupportedArch_HasNoDeviceExtra()
+    public void ResolveTarget_UnidentifiedArch_HasNoDeviceExtra()
     {
-        var target = RocmSupport.ResolveTarget("gfx9999");
+        // Not a gfx target at all, so nothing can be named for it.
+        var target = RocmSupport.ResolveTarget("not-a-gpu");
 
         Assert.IsNull(target.DeviceExtra);
         Assert.AreEqual(RocmIndexKind.AmdStable, target.IndexKind);
+    }
+
+    [TestMethod]
+    public void ResolveTarget_ArchitectureThisBuildDoesNotKnow_StillNamesItsDevicePackage()
+    {
+        // A newly released family is identified from the driver and named on the index; whether AMD has
+        // published device code for it is checked when the install resolves its packages.
+        var target = RocmSupport.ResolveTarget("gfx1300");
+
+        Assert.AreEqual("device-gfx1300", target.DeviceExtra);
+        Assert.AreEqual(RocmIndexKind.AmdStable, target.IndexKind);
+        Assert.IsFalse(RocmSupport.IsKnownArchitecture("gfx1300"));
     }
 
     [TestMethod]

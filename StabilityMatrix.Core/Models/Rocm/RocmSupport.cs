@@ -1,4 +1,5 @@
-﻿using StabilityMatrix.Core.Helper.HardwareInfo;
+﻿using System.Text.RegularExpressions;
+using StabilityMatrix.Core.Helper.HardwareInfo;
 
 namespace StabilityMatrix.Core.Models.Rocm;
 
@@ -6,7 +7,7 @@ namespace StabilityMatrix.Core.Models.Rocm;
 /// Centralizes ROCm support and architecture policy so hardware detection, package selection,
 /// installation, and shared launch decisions use the same support map.
 /// </summary>
-public static class RocmSupport
+public static partial class RocmSupport
 {
     public const string StableMultiArchPythonPackageIndexUrl = "https://stable.repo.amd.com/rocm/whl-next/";
     public const string NightlyMultiArchPythonPackageIndexUrl = "https://nightly.repo.amd.com/rocm/whl-next/";
@@ -96,32 +97,47 @@ public static class RocmSupport
         return canonicalArch is "gfx900" or "gfx906";
     }
 
+    /// <summary>
+    /// Normalised ISA target for any well-formed gfx name. A card from a family this build has no
+    /// knowledge of is still identified, because the driver is the authority on which architecture is
+    /// present; whether AMD publishes device code for it is decided when the install resolves its packages.
+    /// </summary>
     public static string? TryGetCanonicalArchitecture(string? gfxArch)
     {
         if (string.IsNullOrWhiteSpace(gfxArch))
             return null;
 
-        var normalizedArch = gfxArch.ToLowerInvariant();
+        var normalizedArch = gfxArch.Trim().ToLowerInvariant();
+        return GfxArchPattern().IsMatch(normalizedArch) ? normalizedArch : null;
+    }
 
-        return normalizedArch switch
-        {
-            "gfx900"
-            or "gfx906"
-            or "gfx908"
-            or "gfx90a"
-            or "gfx942"
-            or "gfx950"
-            or "gfx1150"
-            or "gfx1151"
-            or "gfx1152"
-            or "gfx1153" => normalizedArch,
-            var s
-                when s.StartsWith("gfx101", StringComparison.Ordinal)
-                    || s.StartsWith("gfx103", StringComparison.Ordinal)
-                    || s.StartsWith("gfx110", StringComparison.Ordinal)
-                    || s.StartsWith("gfx120", StringComparison.Ordinal) => normalizedArch,
-            _ => null,
-        };
+    [GeneratedRegex(@"^gfx[0-9a-f]{3,4}$")]
+    private static partial Regex GfxArchPattern();
+
+    /// <summary>
+    /// True for an architecture this build carries feature knowledge about, which is what decides the
+    /// environment defaults, the AOTriton list and the index choice. An unknown architecture is not
+    /// rejected, it simply takes the conservative path and is reported as unverified.
+    /// </summary>
+    public static bool IsKnownArchitecture(string? gfxArch)
+    {
+        var canonicalArch = TryGetCanonicalArchitecture(gfxArch);
+
+        return canonicalArch
+                is "gfx900"
+                    or "gfx906"
+                    or "gfx908"
+                    or "gfx90a"
+                    or "gfx942"
+                    or "gfx950"
+                    or "gfx1150"
+                    or "gfx1151"
+                    or "gfx1152"
+                    or "gfx1153"
+            || canonicalArch?.StartsWith("gfx101", StringComparison.Ordinal) is true
+            || canonicalArch?.StartsWith("gfx103", StringComparison.Ordinal) is true
+            || canonicalArch?.StartsWith("gfx110", StringComparison.Ordinal) is true
+            || canonicalArch?.StartsWith("gfx120", StringComparison.Ordinal) is true;
     }
 
     public static string? TryGetMultiArchDeviceExtra(string? gfxArch)

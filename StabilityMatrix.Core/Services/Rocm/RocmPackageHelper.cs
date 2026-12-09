@@ -350,6 +350,22 @@ public class RocmPackageHelper : IRocmPackageHelper
         // A fresh venv has no pip, and version discovery shells out to it.
         await venvRunner.PipInstall("--upgrade pip wheel", onConsoleOutput).ConfigureAwait(false);
 
+        // AMD's feeds select device code through a per-architecture extra; the upstream PyTorch feeds
+        // either ship one multi-architecture wheel (e.g: 7.2) or explicitly force-install all device
+        // extras (e.g. 7.14), so an index without device extras is still installable.
+        if (target.SupportsDeviceExtras && target.DeviceExtra is { } deviceExtra)
+        {
+            await EnsureDevicePackageAvailableAsync(
+                    venvRunner,
+                    target,
+                    deviceExtra,
+                    state.RuntimeGfxArch,
+                    onConsoleOutput,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
         // AMD's torchvision wheels carry no torch constraint, and the matched build may be published only
         // as a pre-release that pip skips. Resolve the newest paired torch/torchvision and pin both.
         progress?.Report(new ProgressReport(-1f, "Resolving ROCm torch...", isIndeterminate: true));
@@ -470,6 +486,61 @@ public class RocmPackageHelper : IRocmPackageHelper
             .AddArg(new Argument(key: "torch", value: torchSpecifier))
             .AddArg(new Argument(key: "torchvision", value: torchvisionSpecifier))
             .AddArg("torchaudio");
+    }
+
+    /// <summary>
+    /// Confirms the index publishes the device package for the resolved architecture before the install
+    /// starts. An architecture this build does not know, such as a newly released GPU, is accepted by the
+    /// compatibility gate, so this is where "AMD has not published device code for it yet" is caught, with a
+    /// message instead of a pip resolution failure. A failed lookup never blocks an install that would
+    /// otherwise work.
+    /// </summary>
+    private static async Task EnsureDevicePackageAvailableAsync(
+        IPyVenvRunner venvRunner,
+        RocmInstallTarget target,
+        string deviceExtra,
+        string? gfxArch,
+        Action<ProcessOutput>? onConsoleOutput,
+        CancellationToken cancellationToken
+    )
+    {
+        var packageName = $"amd-torch-{deviceExtra}";
+
+        PipIndexResult? index;
+        try
+        {
+            index = await venvRunner
+                .PipIndex(packageName, target.IndexUrl, includePrerelease: true)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            Logger.Warn(
+                exception,
+                "Could not check {Package} on the ROCm index; continuing with the install.",
+                packageName
+            );
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (index?.AvailableVersions is { Count: > 0 })
+        {
+            return;
+        }
+
+        onConsoleOutput?.Invoke(
+            ProcessOutput.FromStdErrLine(
+                $"ROCm: {packageName} is not published on the {target.IndexKind} index."
+            )
+        );
+
+        throw new InvalidOperationException(
+            $"AMD's index publishes no '{packageName}', so there is no device code for "
+                + $"'{gfxArch ?? "this GPU"}' yet. ROCm cannot be installed for this GPU until AMD ships a "
+                + "device package, or until the package's index override names one that does."
+        );
     }
 
     /// <summary>
@@ -695,6 +766,14 @@ public class RocmPackageHelper : IRocmPackageHelper
                 supportedDriverDevices.Count,
                 driverDevices.Count
             );
+
+            if (!RocmSupport.IsKnownArchitecture(runtimeGfxArch))
+            {
+                Logger.Info(
+                    "ROCm: {GfxArch} is not an architecture this build knows, so the install checks the index for its device package and environment defaults stay conservative.",
+                    runtimeGfxArch
+                );
+            }
         }
 
         var isCompatible = !string.IsNullOrWhiteSpace(runtimeGfxArch);

@@ -7,7 +7,8 @@ namespace StabilityMatrix.Core.Models.Rocm;
 /// <summary>
 /// ROCm profile for Forge Neo.
 /// Forge Neo has no native AMD support, so the helper owns the ROCm torch install and the launch
-/// environment, while Forge Neo's own launch.py still installs the rest of its dependencies.
+/// environment on both platforms, while Forge Neo's own launch.py still installs the rest of its
+/// dependencies.
 /// </summary>
 public class ForgeNeoRocmProfile : RocmPackageProfile
 {
@@ -23,8 +24,12 @@ public class ForgeNeoRocmProfile : RocmPackageProfile
         InstallConfig = new PipInstallConfig
         {
             // Forge Neo installs its own requirements via launch.py; the helper only needs to add the
-            // ROCm-oriented accelerators that upstream would otherwise pull as CUDA-only builds.
-            PostTorchInstallPipArgs = ["bitsandbytes", "triton-windows"],
+            // ROCm-oriented accelerators that upstream would otherwise pull as CUDA-only builds. Upstream
+            // bitsandbytes serves both platforms; only the triton wheel is Windows-specific, since Linux
+            // gets its triton from the ROCm torch build.
+            PostTorchInstallPipArgs = Compat.IsWindows
+                ? ["bitsandbytes", "triton-windows"]
+                : ["bitsandbytes"],
             UpgradePackages = true,
         };
 
@@ -35,11 +40,20 @@ public class ForgeNeoRocmProfile : RocmPackageProfile
 
     private static IReadOnlyDictionary<string, string> BuildEnvironment(RocmRuntimeContext runtimeContext)
     {
+        var environment = new Dictionary<string, string>();
+
+        // Neo disables its MIOpen-backed path on modern AMD GPUs unless asked to keep it. The same switch as
+        // Comfy's, under Neo's own name.
+        if (RocmSupport.IsModernArchitecture(runtimeContext.RuntimeGfxArch))
+        {
+            environment["ENABLE_MIOPEN"] = "1";
+        }
+
         var target = RocmSupport.ResolveTarget(runtimeContext.RuntimeGfxArch);
 
         if (string.IsNullOrWhiteSpace(target.DeviceExtra))
         {
-            return new Dictionary<string, string>();
+            return environment;
         }
 
         // Persisted so that if Forge Neo re-runs its own torch install step it targets AMD's index
@@ -48,11 +62,10 @@ public class ForgeNeoRocmProfile : RocmPackageProfile
             $"pip install --index-url {target.IndexUrl} "
             + $"\"torch[{target.DeviceExtra}]\" \"torchvision[{target.DeviceExtra}]\" torchaudio \"rocm[devel]\"";
 
-        return new Dictionary<string, string>
-        {
-            ["TORCH_INDEX_URL"] = target.IndexUrl,
-            ["TORCH_COMMAND"] = torchCommand,
-        };
+        environment["TORCH_INDEX_URL"] = target.IndexUrl;
+        environment["TORCH_COMMAND"] = torchCommand;
+
+        return environment;
     }
 
     public override void ApplyRocmLaunchDefaults(
@@ -60,7 +73,7 @@ public class ForgeNeoRocmProfile : RocmPackageProfile
         IRocmPackageHelper rocmPackageHelper
     )
     {
-        if (!(Compat.IsWindows && rocmPackageHelper.GetCompatibility().IsCompatible))
+        if (!rocmPackageHelper.GetCompatibility().IsCompatible)
         {
             return;
         }

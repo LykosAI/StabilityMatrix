@@ -383,11 +383,11 @@ public class RocmPackageHelper : IRocmPackageHelper
                 .ConfigureAwait(false);
         }
 
-        // AMD's torchvision wheels carry no torch constraint, and the matched build may be published only
-        // as a pre-release that pip skips. Resolve the newest paired torch/torchvision and pin both.
+        // Pair torch with a torchvision on the same ROCm runtime, then verify the pair actually runs: the
+        // declared requirements do not express the runtime and are not always present.
         progress?.Report(new ProgressReport(-1f, "Resolving ROCm torch...", isIndeterminate: true));
 
-        var torchResolution = await ResolveTorchInstallAsync(
+        var torchCandidates = await ResolveTorchInstallCandidatesAsync(
                 venvRunner,
                 indexUrl,
                 target.DeviceExtra,
@@ -399,38 +399,15 @@ public class RocmPackageHelper : IRocmPackageHelper
 
         progress?.Report(new ProgressReport(-1f, "Installing ROCm torch...", isIndeterminate: true));
 
-        var torchArgs = ApplyRocmTorchInstallOptions(
-            BuildRocmTorchArgs(
+        await InstallFirstWorkingTorchAsync(
+                venvRunner,
+                installedPackage,
+                installConfig,
                 indexUrl,
-                torchResolution.TorchSpecifier,
-                torchResolution.TorchvisionSpecifier
-            ),
-            installConfig,
-            installedPackage.PipOverrides
-        );
-
-        if (torchResolution.AllowPrerelease)
-        {
-            torchArgs = torchArgs.AddArg("--pre");
-        }
-
-        await venvRunner.PipInstall(torchArgs, onConsoleOutput).ConfigureAwait(false);
-
-        if (installConfig.PostTorchInstallPipArgs.Any())
-        {
-            var postTorchInstallPipArgs = new PipInstallArgs([.. installConfig.PostTorchInstallPipArgs]);
-
-            if (installedPackage.PipOverrides != null)
-            {
-                postTorchInstallPipArgs = postTorchInstallPipArgs.WithUserOverrides(
-                    installedPackage.PipOverrides
-                );
-            }
-
-            await venvRunner.PipInstall(postTorchInstallPipArgs, onConsoleOutput).ConfigureAwait(false);
-        }
-
-        await VerifyRocmTorchInstallAsync(venvRunner, onConsoleOutput, cancellationToken)
+                torchCandidates,
+                onConsoleOutput,
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         // A development SDK that is already present has to follow the torch build it sits beside, or the
@@ -557,143 +534,6 @@ public class RocmPackageHelper : IRocmPackageHelper
             $"AMD's index publishes no '{packageName}', so there is no device code for "
                 + $"'{gfxArch ?? "this GPU"}' yet. ROCm cannot be installed for this GPU until AMD ships a "
                 + "device package, or until the package's index override names one that does."
-        );
-    }
-
-    /// <summary>
-    /// Resolved torch and torchvision install specifiers, plus whether the install must allow
-    /// pre-releases (the fallback path where no paired build could be resolved).
-    /// </summary>
-    private readonly record struct TorchInstallResolution(
-        string TorchSpecifier,
-        string TorchvisionSpecifier,
-        bool AllowPrerelease
-    );
-
-    /// <summary>
-    /// Resolves the newest torch that has a paired torchvision on the ROCm index so both can be pinned;
-    /// falls back to unpinned, pre-release-allowing specifiers when no pair resolves.
-    /// </summary>
-    private async Task<TorchInstallResolution> ResolveTorchInstallAsync(
-        IPyVenvRunner venvRunner,
-        string indexUrl,
-        string? deviceExtra,
-        bool usesNightlyIndex,
-        Action<ProcessOutput>? onConsoleOutput,
-        CancellationToken cancellationToken
-    )
-    {
-        var torchSpecifierBase = BuildTorchSpecifier("torch", deviceExtra);
-        var torchvisionSpecifierBase = BuildTorchSpecifier("torchvision", deviceExtra);
-
-        try
-        {
-            // torch: finals only on the stable channel, pre/dev builds on the nightly channel.
-            var torchIndex = await venvRunner
-                .PipIndex("torch", indexUrl, includePrerelease: usesNightlyIndex)
-                .ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // torchvision: allow pre-releases so the matched alpha (e.g. 0.29.0a0) is visible.
-            var torchvisionIndex = await venvRunner
-                .PipIndex("torchvision", indexUrl, includePrerelease: true)
-                .ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // On the nightly channel the local label carries the build date, so pin the newest snapshot
-            // that exists for both torch and the paired torchvision instead of letting pip pair builds
-            // from different dates.
-            if (usesNightlyIndex)
-            {
-                var snapshot = RocmTorchVersionResolver.SelectHighestPairBySnapshot(
-                    torchIndex?.AvailableVersions,
-                    torchvisionIndex?.AvailableVersions
-                );
-
-                if (snapshot is { } selectedSnapshot)
-                {
-                    Logger.Info(
-                        "Resolved ROCm nightly snapshot torch {TorchVersion} with torchvision {TorchvisionVersion}.",
-                        selectedSnapshot.Torch,
-                        selectedSnapshot.Torchvision
-                    );
-
-                    return new TorchInstallResolution(
-                        $"{torchSpecifierBase}=={selectedSnapshot.Torch}",
-                        $"{torchvisionSpecifierBase}=={selectedSnapshot.Torchvision}",
-                        AllowPrerelease: false
-                    );
-                }
-            }
-
-            var pair = RocmTorchVersionResolver.SelectHighestPair(
-                torchIndex?.AvailableVersions,
-                torchvisionIndex?.AvailableVersions
-            );
-
-            if (pair is { } selectedPair)
-            {
-                if (usesNightlyIndex)
-                {
-                    onConsoleOutput?.Invoke(
-                        ProcessOutput.FromStdErrLine(
-                            "ROCm: no nightly build shares the same date stamp for torch and torchvision; "
-                                + "falling back to the newest builds of each."
-                        )
-                    );
-                }
-
-                // pip lists versions in descending order, so the first entry is the newest torch.
-                var newestTorch = torchIndex?.AvailableVersions is { Count: > 0 } torchVersions
-                    ? RocmTorchVersionResolver.StripLocalVersion(torchVersions[0])
-                    : null;
-
-                if (
-                    !string.IsNullOrWhiteSpace(newestTorch)
-                    && !string.Equals(newestTorch, selectedPair.Torch, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    onConsoleOutput?.Invoke(
-                        ProcessOutput.FromStdErrLine(
-                            $"ROCm: torch {newestTorch} has no matching torchvision build on the index; "
-                                + $"using torch {selectedPair.Torch} instead."
-                        )
-                    );
-                }
-
-                Logger.Info(
-                    "Resolved ROCm torch {TorchVersion} with torchvision {TorchvisionVersion}.",
-                    selectedPair.Torch,
-                    selectedPair.Torchvision
-                );
-
-                return new TorchInstallResolution(
-                    $"{torchSpecifierBase}=={selectedPair.Torch}",
-                    $"{torchvisionSpecifierBase}=={selectedPair.Torchvision}",
-                    AllowPrerelease: false
-                );
-            }
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            Logger.Warn(
-                exception,
-                "Failed to resolve a paired ROCm torch/torchvision set from the ROCm index."
-            );
-        }
-
-        onConsoleOutput?.Invoke(
-            ProcessOutput.FromStdErrLine(
-                "ROCm: no paired torch/torchvision build could be resolved from the index. "
-                    + "Falling back to the newest available builds."
-            )
-        );
-
-        // Only widen to pre-releases on nightly, where pip would otherwise select an older final.
-        return new TorchInstallResolution(
-            torchSpecifierBase,
-            torchvisionSpecifierBase,
-            AllowPrerelease: usesNightlyIndex
         );
     }
 
@@ -989,6 +829,195 @@ public class RocmPackageHelper : IRocmPackageHelper
             .FirstOrDefault(RocmSupport.IsSupportedArchitecture);
     }
 
+    private const int TorchPinCount = 2;
+
+    private readonly record struct TorchInstallCandidate(
+        string TorchSpecifier,
+        string TorchvisionSpecifier,
+        bool AllowPrerelease
+    );
+
+    /// <summary>
+    /// Builds the torch candidates, newest first, each pinned to a torchvision on the same ROCm runtime. A
+    /// final unpinned candidate covers a runtime whose torch ships before its torchvision, and an index that
+    /// will not answer the listing.
+    /// </summary>
+    private async Task<IReadOnlyList<TorchInstallCandidate>> ResolveTorchInstallCandidatesAsync(
+        IPyVenvRunner venvRunner,
+        string indexUrl,
+        string? deviceExtra,
+        bool usesNightlyIndex,
+        Action<ProcessOutput>? onConsoleOutput,
+        CancellationToken cancellationToken
+    )
+    {
+        var torchSpecifierBase = BuildTorchSpecifier("torch", deviceExtra);
+        var torchvisionSpecifierBase = BuildTorchSpecifier("torchvision", deviceExtra);
+        var candidates = new List<TorchInstallCandidate>(TorchPinCount + 1);
+
+        try
+        {
+            // torch: finals only on the stable channel, pre/dev builds on the nightly channel.
+            var torchIndex = await venvRunner
+                .PipIndex("torch", indexUrl, includePrerelease: usesNightlyIndex)
+                .ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // torchvision is always listed with pre-releases so a leading alpha is visible.
+            var torchvisionIndex = await venvRunner
+                .PipIndex("torchvision", indexUrl, includePrerelease: true)
+                .ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var torchVersions = (torchIndex?.AvailableVersions ?? [])
+                .Where(version => !string.IsNullOrWhiteSpace(version))
+                .Where(version => usesNightlyIndex || !RocmTorchVersionResolver.IsDevelopmentRelease(version))
+                .Take(TorchPinCount);
+
+            // One candidate per torch release: the same minor is published for several runtimes, and a pair
+            // is only counted once one of them has a torchvision.
+            var pairedReleases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var torchVersion in torchVersions)
+            {
+                var pair = RocmTorchVersionResolver.SelectPairForTorch(
+                    torchVersion,
+                    torchvisionIndex?.AvailableVersions
+                );
+
+                if (pair is not { } selected)
+                {
+                    var runtime = RocmTorchVersionResolver.TryGetRocmRuntimeLabel(torchVersion) ?? "unknown";
+
+                    onConsoleOutput?.Invoke(
+                        ProcessOutput.FromStdErrLine(
+                            $"ROCm: no torchvision build on runtime {runtime} accepts torch {torchVersion}; trying an older torch."
+                        )
+                    );
+                    continue;
+                }
+
+                if (!pairedReleases.Add(RocmTorchVersionResolver.StripLocalVersion(torchVersion)))
+                {
+                    continue;
+                }
+
+                candidates.Add(
+                    new TorchInstallCandidate(
+                        $"{torchSpecifierBase}=={selected.Torch}",
+                        $"{torchvisionSpecifierBase}=={selected.Torchvision}",
+                        AllowPrerelease: usesNightlyIndex
+                    )
+                );
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Logger.Warn(exception, "Failed to list ROCm torch versions from the ROCm index.");
+        }
+
+        candidates.Add(
+            new TorchInstallCandidate(torchSpecifierBase, torchvisionSpecifierBase, usesNightlyIndex)
+        );
+
+        foreach (var candidate in candidates)
+        {
+            Logger.Info(
+                "ROCm torch install candidate: {Torch} with {Torchvision} (allow prerelease: {AllowPrerelease})",
+                candidate.TorchSpecifier,
+                candidate.TorchvisionSpecifier,
+                candidate.AllowPrerelease
+            );
+        }
+
+        return candidates;
+    }
+
+    /// <summary>
+    /// Installs candidates until one verifies. Acceptance depends on the installed build running, not on the
+    /// declared requirements, which cannot express the ROCm runtime.
+    /// </summary>
+    private async Task InstallFirstWorkingTorchAsync(
+        IPyVenvRunner venvRunner,
+        InstalledPackage installedPackage,
+        PipInstallConfig installConfig,
+        string indexUrl,
+        IReadOnlyList<TorchInstallCandidate> candidates,
+        Action<ProcessOutput>? onConsoleOutput,
+        CancellationToken cancellationToken
+    )
+    {
+        Exception? lastFailure = null;
+
+        foreach (var candidate in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var torchArgs = ApplyRocmTorchInstallOptions(
+                BuildRocmTorchArgs(indexUrl, candidate.TorchSpecifier, candidate.TorchvisionSpecifier),
+                installConfig,
+                installedPackage.PipOverrides
+            );
+
+            if (candidate.AllowPrerelease)
+            {
+                torchArgs = torchArgs.AddArg("--pre");
+            }
+
+            try
+            {
+                await venvRunner.PipInstall(torchArgs, onConsoleOutput).ConfigureAwait(false);
+
+                if (installConfig.PostTorchInstallPipArgs.Any())
+                {
+                    var postTorchInstallPipArgs = new PipInstallArgs([
+                        .. installConfig.PostTorchInstallPipArgs,
+                    ]);
+
+                    if (installedPackage.PipOverrides != null)
+                    {
+                        postTorchInstallPipArgs = postTorchInstallPipArgs.WithUserOverrides(
+                            installedPackage.PipOverrides
+                        );
+                    }
+
+                    await venvRunner
+                        .PipInstall(postTorchInstallPipArgs, onConsoleOutput)
+                        .ConfigureAwait(false);
+                }
+
+                await VerifyRocmTorchInstallAsync(venvRunner, onConsoleOutput, cancellationToken)
+                    .ConfigureAwait(false);
+
+                return;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                lastFailure = exception;
+
+                Logger.Warn(
+                    exception,
+                    "ROCm torch install candidate failed: {Torch} with {Torchvision}",
+                    candidate.TorchSpecifier,
+                    candidate.TorchvisionSpecifier
+                );
+
+                onConsoleOutput?.Invoke(
+                    ProcessOutput.FromStdErrLine(
+                        $"ROCm: {candidate.TorchSpecifier} with {candidate.TorchvisionSpecifier} did not install or verify; trying the next candidate."
+                    )
+                );
+            }
+        }
+
+        throw new InvalidOperationException(
+            "No ROCm torch and torchvision combination could be installed and verified on this machine.",
+            lastFailure
+        );
+    }
+
     /// <summary>
     /// Verifies that the installed torch build still reports usable ROCm metadata after helper-managed installs complete.
     /// </summary>
@@ -1008,7 +1037,7 @@ public class RocmPackageHelper : IRocmPackageHelper
 
         var verificationResult = await venvRunner
             .Run(
-                "-c \"import json, torch, torchvision; print(json.dumps({'version': torch.__version__, 'torchvision': torchvision.__version__, 'hip': torch.version.hip, 'cuda': torch.cuda.is_available()}))\""
+                "-c \"import json, torch, torchvision; boxes = torch.tensor([[0.0, 0.0, 10.0, 10.0]]); scores = torch.tensor([0.9]); torchvision.ops.nms(boxes, scores, 0.5); print(json.dumps({'version': torch.__version__, 'torchvision': torchvision.__version__, 'hip': torch.version.hip, 'cuda': torch.cuda.is_available(), 'torchvision_ops': True}))\""
             )
             .ConfigureAwait(false);
 
@@ -1063,13 +1092,23 @@ public class RocmPackageHelper : IRocmPackageHelper
                 );
             }
 
-            // If AMD's torchvision wheels declare no torch version constraint, so an ABI-mismatched pair only
-            // fails at import time. Importing it here surfaces that as an install failure instead of a
-            // confusing runtime error later.
+            // A torchvision whose requirement is missing or loose only fails when used, so the probe ran a
+            // compiled op and this is where that surfaces as an install failure.
             if (string.IsNullOrWhiteSpace(torchvisionVersion))
             {
                 throw new InvalidOperationException(
                     $"Installed torchvision could not be imported. Verification output: {verificationOutput}"
+                );
+            }
+
+            // Importing can succeed while the compiled extension is unusable.
+            var torchvisionOps =
+                root.TryGetProperty("torchvision_ops", out var opsElement) && opsElement.GetBoolean();
+
+            if (!torchvisionOps)
+            {
+                throw new InvalidOperationException(
+                    $"Installed torchvision compiled ops could not run. Verification output: {verificationOutput}"
                 );
             }
 

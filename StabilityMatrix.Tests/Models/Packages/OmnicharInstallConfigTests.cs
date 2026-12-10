@@ -1,5 +1,6 @@
 using StabilityMatrix.Core.Models;
 using StabilityMatrix.Core.Models.Packages;
+using StabilityMatrix.Core.Python;
 
 namespace StabilityMatrix.Tests.Models.Packages;
 
@@ -27,6 +28,24 @@ public class OmnicharInstallConfigTests
         );
 
         Assert.AreEqual(expectedIndex, index);
+    }
+
+    [TestMethod]
+    [DataRow("8.9", "595.71")]
+    [DataRow("12.0", "590.1")]
+    public void PickCudaTorch_RequestsTorchaudioUnpinnedOffCu128(
+        string computeCapability,
+        string driverVersion
+    )
+    {
+        var (_, torch, torchvision, torchaudio) = Omnichar.PickCudaTorch(
+            decimal.Parse(computeCapability),
+            Version.Parse(driverVersion)
+        );
+
+        Assert.AreEqual("", torch);
+        Assert.AreEqual("", torchvision);
+        Assert.AreEqual("torchaudio", new PipInstallArgs().WithTorchAudio(torchaudio).ToString());
     }
 
     [TestMethod]

@@ -218,13 +218,8 @@ public partial class Omnichar(
                     HardwareHelper.GetNvidiaDriverVersion()
                 )
                 : NonCudaTorch;
-        var torchPipArgs = GetTorchPipArgs(
-            torchIndex,
-            cuda.Torch,
-            cuda.Torchvision,
-            cuda.Torchaudio,
-            cudaIndex: cuda.Index
-        );
+        var torchPipArgs = GetTorchPipArgs(torchIndex, cuda.Torch, cuda.Torchvision, cudaIndex: cuda.Index)
+            .WithTorchAudio(cuda.Torchaudio);
         if (installedPackage.PipOverrides != null)
         {
             torchPipArgs = torchPipArgs.WithUserOverrides(installedPackage.PipOverrides);
@@ -257,7 +252,7 @@ public partial class Omnichar(
     }
 
     private static readonly (string Index, string Torch, string Torchvision, string Torchaudio) NonCudaTorch =
-        ("", "", "", " ");
+        ("", "", "", "");
 
     /// <summary>
     /// Port of pick_torch_index and torch_pins_for in upstream's core/webui.sh. cu126 is the last
@@ -269,10 +264,9 @@ public partial class Omnichar(
         Version? driverVersion
     )
     {
-        // A blank torchaudio version (" ") asks for torchaudio unpinned; "" would leave it out.
         if (computeCapability is not >= 10.0m)
         {
-            return ("cu126", "", "", " ");
+            return ("cu126", "", "", "");
         }
 
         if (driverVersion is not null && driverVersion.Major < 580)
@@ -280,7 +274,7 @@ public partial class Omnichar(
             return ("cu128", "==2.11.0", "==0.26.0", "==2.11.0");
         }
 
-        return ("cu130", "", "", " ");
+        return ("cu130", "", "", "");
     }
 
     internal static string[] FrontendRequirement(string? versionTag)

@@ -1,39 +1,48 @@
-﻿using StabilityMatrix.Core.Models.Packages;
-using StabilityMatrix.Core.Python;
+﻿using StabilityMatrix.Core.Helper;
+using StabilityMatrix.Core.Models.Packages;
 
 namespace StabilityMatrix.Core.Models.Rocm;
 
 /// <summary>
-/// Shared ROCm profile for OneTrainer.
-/// Python 3.12 only - required by compatible bitsandbytes wheel on Windows.
+/// ROCm profile for OneTrainer.
+/// The helper installs the per-architecture torch trio from AMD's feed, so upstream's rocm extra is skipped:
+/// it would pull every device package. These are the parts of that extra which are not torch.
 /// </summary>
 public class OneTrainerRocmProfile : RocmPackageProfile
 {
-    public static RocmPackageProfile Default { get; } = new OneTrainerRocmProfile();
+    private const string BitsAndBytesPin = "bitsandbytes==0.50.2";
+    private const string TritonWindowsPin = "triton-windows>=3.9.0.post30,<3.10";
 
-    // Restores flop counter functionality requiring triton module
-    private const string TritonWindowsPackage = "triton-windows";
-
-    // Replace upstream bitsandbytes with ROCm-aware bitsandbytes for ROCm Technical Preview on Windows
-    private const string BitsAndBytesWheelUrl =
-        "https://github.com/0xDELUXA/bitsandbytes_win_rocm/releases/download/0.49.1-py3.12-rocm7.16-win_amd64_all/bitsandbytes-0.49.1-cp312-cp312-win_amd64.whl";
-
-    public static RocmPackageProfile CreateInstallProfile(PyVersion pyVersion)
+    public OneTrainerRocmProfile()
     {
-        if (pyVersion.Major == 3 && pyVersion.Minor == 12)
+        InstallConfig = new PipInstallConfig
         {
-            return new RocmPackageProfile
-            {
-                InstallConfig = new PipInstallConfig
-                {
-                    PostTorchInstallPipArgs = [TritonWindowsPackage, BitsAndBytesWheelUrl],
-                },
-            };
+            PostTorchInstallPipArgs = Compat.IsWindows
+                ? [BitsAndBytesPin, TritonWindowsPin]
+                : [BitsAndBytesPin],
+        };
+
+        ExtraEnvironmentFactory = BuildEnvironment;
+    }
+
+    private static IReadOnlyDictionary<string, string> BuildEnvironment(RocmRuntimeContext runtimeContext)
+    {
+        if (Compat.IsWindows)
+        {
+            return new Dictionary<string, string>();
         }
 
-        return new RocmPackageProfile
+        // The ROCm SDK ships a bundled zlib that exports the standard symbol names, so Qt's PNG loading can
+        // resolve inflate into it and corrupt the heap. Preloading the system copy by soname binds those
+        // symbols back to the library the caller was built against, on any distribution.
+        // See ROCm/rocm-systems#13655.
+        var existing = Environment.GetEnvironmentVariable("LD_PRELOAD");
+
+        return new Dictionary<string, string>
         {
-            InstallConfig = new PipInstallConfig { PostTorchInstallPipArgs = [TritonWindowsPackage] },
+            ["LD_PRELOAD"] = string.IsNullOrWhiteSpace(existing) ? "libz.so.1" : $"libz.so.1:{existing}",
         };
     }
+
+    public static OneTrainerRocmProfile Default { get; } = new();
 }

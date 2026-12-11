@@ -1018,6 +1018,38 @@ public class RocmPackageHelper : IRocmPackageHelper
         );
     }
 
+    private const string RocmTorchVerificationWarningMessage =
+        "WARNING: {0}: torch and torchvision did not import correctly after the installation finished. The"
+        + " installation has completed and the package remains launchable, but it will most likely fail when"
+        + " started. The ROCm wheels come from AMD's ROCm index or from PyTorch's own index rather than from"
+        + " this application, so a published wheel set that does not match this machine is the usual cause."
+        + " This may be due to an upstream change that may need to be investigated and updated for in"
+        + " Stability Matrix. Please report this to the Stability Matrix developers, on GitHub at"
+        + " https://github.com/LykosAI/StabilityMatrix/issues or on Discord, and include the install output"
+        + " above.";
+
+    /// <inheritdoc />
+    public async Task VerifyInstalledRocmTorchAsync(
+        IPyVenvRunner venvRunner,
+        string packageName,
+        Action<ProcessOutput>? onConsoleOutput = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        try
+        {
+            await VerifyRocmTorchInstallAsync(venvRunner, onConsoleOutput, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            throw new InvalidOperationException(
+                $"{string.Format(RocmTorchVerificationWarningMessage, packageName)} ({exception.Message})",
+                exception
+            );
+        }
+    }
+
     /// <summary>
     /// Verifies that the installed torch build still reports usable ROCm metadata after helper-managed installs complete.
     /// </summary>

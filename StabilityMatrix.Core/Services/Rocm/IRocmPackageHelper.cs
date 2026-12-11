@@ -57,6 +57,18 @@ public interface IRocmPackageHelper
     );
 
     /// <summary>
+    /// Re-checks the ROCm torch and torchvision pair once a package's install has finished, including when
+    /// later steps of that install can still disturb it. A wheel pair that does not match the machine would
+    /// otherwise reach a launch with nothing but an import error.
+    /// </summary>
+    Task VerifyInstalledRocmTorchAsync(
+        IPyVenvRunner venvRunner,
+        string packageName,
+        Action<ProcessOutput>? onConsoleOutput = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Installs the ROCm torch wheel set for a package from the resolved index, selecting device code
     /// through the index's device extra when it has one.
     /// </summary>

@@ -84,21 +84,16 @@ public class OneTrainer(
 
         var torchVersion = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
 
-        // Windows ROCm path
-        var isWindowsRocm =
-            Compat.IsWindows
-            && torchVersion == TorchIndex.Rocm
-            && rocmPackageHelper.GetCompatibility().IsCompatible;
+        // ROCm installs stay with the helper, which installs the per-architecture torch trio.
+        var isRocmInstall =
+            torchVersion == TorchIndex.Rocm && rocmPackageHelper.GetCompatibility().IsCompatible;
 
-        if (isWindowsRocm)
+        if (isRocmInstall)
         {
-            var rocmProfile = OneTrainerRocmProfile.CreateInstallProfile(
-                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
-            );
+            var rocmProfile = OneTrainerRocmProfile.Default;
 
             progress?.Report(new ProgressReport(-1f, "Installing ROCm torch...", isIndeterminate: true));
 
-            // Torch installs first so the requirements below cannot resolve a CUDA build from PyPI.
             await rocmPackageHelper
                 .InstallRocmTorchAsync(
                     venvRunner,
@@ -114,6 +109,9 @@ public class OneTrainer(
                 .BuildRocmInstallConfigAsync(venvRunner, rocmProfile, cancellationToken)
                 .ConfigureAwait(false);
 
+            progress?.Report(new ProgressReport(-1f, "Installing requirements", isIndeterminate: true));
+
+            // This file supplies the shared dependencies without any device packages.
             await StandardPipInstallProcessAsync(
                     venvRunner,
                     options,
@@ -130,7 +128,6 @@ public class OneTrainer(
         }
         else
         {
-            // Original path (CUDA / Linux ROCm)
             progress?.Report(new ProgressReport(-1f, "Installing requirements", isIndeterminate: true));
 
             var requirementsFileName = torchVersion switch
@@ -159,6 +156,29 @@ public class OneTrainer(
         }
 
         await venvRunner.PipInstall(pipArgs, onConsoleOutput).ConfigureAwait(false);
+
+        if (torchVersion == TorchIndex.Rocm)
+        {
+            progress?.Report(new ProgressReport(-1f, "Verifying ROCm torch...", isIndeterminate: true));
+
+            try
+            {
+                await rocmPackageHelper
+                    .VerifyInstalledRocmTorchAsync(
+                        venvRunner,
+                        DisplayName,
+                        onConsoleOutput,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            catch (InvalidOperationException exception)
+            {
+                // Reported, not thrown: a wheel pair that does not import is recoverable by hand, and aborting
+                // would leave the package unregistered and unlaunchable.
+                onConsoleOutput?.Invoke(ProcessOutput.FromStdErrLine(exception.Message));
+            }
+        }
     }
 
     public override async Task RunPackage(

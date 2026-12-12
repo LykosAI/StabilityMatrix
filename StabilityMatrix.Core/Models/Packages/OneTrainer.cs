@@ -56,6 +56,11 @@ public class OneTrainer(
 
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
 
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        OneTrainerRocmProfile.Default;
+
     public override TorchIndex GetRecommendedTorchVersion()
     {
         if (Compat.IsWindows && rocmPackageHelper.GetCompatibility().IsCompatible)
@@ -90,15 +95,14 @@ public class OneTrainer(
 
         if (isRocmInstall)
         {
-            var rocmProfile = OneTrainerRocmProfile.Default;
+            var rocmProfile = RequireRocmProfile(
+                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
+            );
 
-            progress?.Report(new ProgressReport(-1f, "Installing ROCm torch...", isIndeterminate: true));
-
-            await rocmPackageHelper
-                .InstallRocmTorchAsync(
+            await TryInstallRocmTorchAsync(
                     venvRunner,
+                    options,
                     installedPackage,
-                    rocmProfile,
                     progress,
                     onConsoleOutput,
                     cancellationToken
@@ -197,7 +201,11 @@ public class OneTrainer(
         if (rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
         {
             VenvRunner.UpdateEnvironmentVariables(env =>
-                env.SetItems(rocmPackageHelper.BuildLaunchEnvironment(OneTrainerRocmProfile.Default))
+                env.SetItems(
+                    rocmPackageHelper.BuildLaunchEnvironment(
+                        RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+                    )
+                )
             );
         }
 

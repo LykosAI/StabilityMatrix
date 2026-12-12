@@ -993,6 +993,125 @@ public abstract class BaseGitPackage : BasePackage
     }
 
     /// <summary>
+    /// The ROCm profile this package declares, or null when it does not install ROCm torch through the helper.
+    /// </summary>
+    protected virtual RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) => null;
+
+    /// <summary>
+    /// ROCm helper, for packages that declare a ROCm profile so the shared torch step can reach it.
+    /// </summary>
+    protected virtual IRocmPackageHelper? RocmPackageHelper => null;
+
+    /// <summary>
+    /// The declared ROCm profile, for package code that needs it directly, such as launch environment setup.
+    /// </summary>
+    protected RocmPackageProfile RequireRocmProfile(PyVersion pythonVersion) =>
+        GetRocmProfile(pythonVersion)
+        ?? throw new InvalidOperationException($"{DisplayName} does not declare a ROCm profile.");
+
+    /// <summary>
+    /// Installs ROCm torch through the helper when the selected index is ROCm and the package declares a
+    /// profile for it. Returns false for any other index, or when no profile is declared, so the caller can
+    /// fall back to the standard torch step.
+    /// </summary>
+    protected async Task<bool> TryInstallRocmTorchAsync(
+        IPyVenvRunner venvRunner,
+        InstallPackageOptions options,
+        InstalledPackage installedPackage,
+        IProgress<ProgressReport>? progress = null,
+        Action<ProcessOutput>? onConsoleOutput = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var torchIndex = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
+        if (torchIndex != TorchIndex.Rocm)
+        {
+            return false;
+        }
+
+        var profile = GetRocmProfile(options.PythonOptions.PythonVersion ?? RecommendedPythonVersion);
+        if (profile is null || RocmPackageHelper is null)
+        {
+            return false;
+        }
+
+        progress?.Report(new ProgressReport(-1f, "Installing ROCm torch...", isIndeterminate: true));
+
+        await RocmPackageHelper
+            .InstallRocmTorchAsync(
+                venvRunner,
+                installedPackage,
+                profile,
+                progress,
+                onConsoleOutput,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Installs torch for the selected index, through the package's ROCm profile where it declares one and
+    /// through a resolved pip command otherwise.
+    /// </summary>
+    protected async Task InstallTorchAsync(
+        IPyVenvRunner venvRunner,
+        InstallPackageOptions options,
+        InstalledPackage installedPackage,
+        PipInstallConfig config,
+        Action<ProcessOutput>? onConsoleOutput = null,
+        IProgress<ProgressReport>? progress = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (
+            await TryInstallRocmTorchAsync(
+                    venvRunner,
+                    options,
+                    installedPackage,
+                    progress,
+                    onConsoleOutput,
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+        )
+        {
+            return;
+        }
+
+        progress?.Report(new ProgressReport(-1f, "Installing torch...", isIndeterminate: true));
+        var torchIndex = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
+
+        var torchPipArgs = GetTorchPipArgs(
+            torchIndex,
+            config.TorchVersion,
+            config.TorchvisionVersion,
+            config.TorchaudioVersion,
+            config.XformersVersion,
+            config.CudaIndex,
+            config.RocmIndex
+        );
+
+        if (config.UpgradePackages)
+        {
+            torchPipArgs = torchPipArgs.AddArg("--upgrade");
+        }
+
+        if (config.ForceReinstallTorch)
+        {
+            torchPipArgs = torchPipArgs.AddArg("--force-reinstall");
+        }
+
+        if (installedPackage.PipOverrides != null)
+        {
+            torchPipArgs = torchPipArgs.WithUserOverrides(installedPackage.PipOverrides);
+        }
+
+        await venvRunner.PipInstall(torchPipArgs, onConsoleOutput).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Executes a standardized pip installation workflow: optional pre-install steps, requirements install,
     /// optional torch install, and final post-install package pins.
     /// </summary>
@@ -1056,35 +1175,16 @@ public abstract class BaseGitPackage : BasePackage
 
         if (!config.SkipTorchInstall)
         {
-            progress?.Report(new ProgressReport(-1f, "Installing torch...", isIndeterminate: true));
-            var torchIndex = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
-
-            var torchPipArgs = GetTorchPipArgs(
-                torchIndex,
-                config.TorchVersion,
-                config.TorchvisionVersion,
-                config.TorchaudioVersion,
-                config.XformersVersion,
-                config.CudaIndex,
-                config.RocmIndex
-            );
-
-            if (config.UpgradePackages)
-            {
-                torchPipArgs = torchPipArgs.AddArg("--upgrade");
-            }
-
-            if (config.ForceReinstallTorch)
-            {
-                torchPipArgs = torchPipArgs.AddArg("--force-reinstall");
-            }
-
-            if (installedPackage.PipOverrides != null)
-            {
-                torchPipArgs = torchPipArgs.WithUserOverrides(installedPackage.PipOverrides);
-            }
-
-            await venvRunner.PipInstall(torchPipArgs, onConsoleOutput).ConfigureAwait(false);
+            await InstallTorchAsync(
+                    venvRunner,
+                    options,
+                    installedPackage,
+                    config,
+                    onConsoleOutput,
+                    progress,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
         }
 
         if (config.PostInstallPipArgs.Any())

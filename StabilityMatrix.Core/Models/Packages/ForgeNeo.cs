@@ -51,6 +51,11 @@ public class ForgeNeo(
         return rocmPackageHelper.GetCompatibility().IsCompatible;
     }
 
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        ForgeNeoRocmProfile.Default;
+
     public override TorchIndex GetRecommendedTorchVersion()
     {
         var preferNvidia = SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
@@ -84,7 +89,7 @@ public class ForgeNeo(
                 }
             );
 
-            ForgeNeoRocmProfile.Default.ApplyRocmLaunchDefaults(options, rocmPackageHelper);
+            GetRocmProfile(RecommendedPythonVersion)?.ApplyRocmLaunchDefaults(options, rocmPackageHelper);
 
             return options;
         }
@@ -113,7 +118,7 @@ public class ForgeNeo(
             );
         }
 
-        var profile = ForgeNeoRocmProfile.Default;
+        var profile = RequireRocmProfile(options.PythonOptions.PythonVersion ?? RecommendedPythonVersion);
 
         progress?.Report(new ProgressReport(-1f, "Preparing ROCm environment...", isIndeterminate: true));
 
@@ -126,11 +131,10 @@ public class ForgeNeo(
         // The helper owns the torch install on both platforms: it resolves AMD's index for the target,
         // installs the trio and verifies the build before launch.py runs, so launch.py's
         // is_installed("torch") gate skips its own NVIDIA CUDA install.
-        await rocmPackageHelper
-            .InstallRocmTorchAsync(
+        await TryInstallRocmTorchAsync(
                 venvRunner,
+                options,
                 installedPackage,
-                profile,
                 progress,
                 onConsoleOutput,
                 cancellationToken
@@ -151,7 +155,11 @@ public class ForgeNeo(
             return env;
         }
 
-        return env.SetItems(rocmPackageHelper.BuildLaunchEnvironment(ForgeNeoRocmProfile.Default));
+        return env.SetItems(
+            rocmPackageHelper.BuildLaunchEnvironment(
+                RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+            )
+        );
     }
 
     protected override IReadOnlyList<string> GetLaunchNoticeLines(InstalledPackage installedPackage)

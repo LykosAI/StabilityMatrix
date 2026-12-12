@@ -66,6 +66,11 @@ public class Wan2GP(
 
     public override IEnumerable<TorchIndex> AvailableTorchIndices => [TorchIndex.Cuda, TorchIndex.Rocm];
 
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        Wan2GpRocmProfile.Default;
+
     public override bool IsCompatible =>
         HardwareHelper.HasNvidiaGpu() || (Compat.IsWindows ? HasRocmSupport() : HardwareHelper.HasAmdGpu());
 
@@ -492,19 +497,22 @@ public class Wan2GP(
         if (Compat.IsWindows)
         {
             // Torch installs first so the requirements below cannot resolve a CUDA build from PyPI.
-            await rocmPackageHelper
-                .InstallRocmTorchAsync(
+            await TryInstallRocmTorchAsync(
                     venvRunner,
+                    options,
                     installedPackage,
-                    Wan2GpRocmProfile.Default,
                     progress,
                     onConsoleOutput,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
 
+            var rocmProfile = RequireRocmProfile(
+                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
+            );
+
             var config = await rocmPackageHelper
-                .BuildRocmInstallConfigAsync(venvRunner, Wan2GpRocmProfile.Default, cancellationToken)
+                .BuildRocmInstallConfigAsync(venvRunner, rocmProfile, cancellationToken)
                 .ConfigureAwait(false);
 
             await StandardPipInstallProcessAsync(
@@ -562,7 +570,9 @@ public class Wan2GP(
 
         if (Compat.IsWindows && selectedTorchIndex == TorchIndex.Rocm && HasRocmSupport())
         {
-            var rocmEnvironment = rocmPackageHelper.BuildLaunchEnvironment(Wan2GpRocmProfile.Default);
+            var rocmEnvironment = rocmPackageHelper.BuildLaunchEnvironment(
+                RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+            );
             VenvRunner.UpdateEnvironmentVariables(env => env.SetItems(rocmEnvironment));
         }
 

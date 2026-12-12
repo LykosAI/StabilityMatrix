@@ -113,6 +113,11 @@ public class InvokeAI(
 
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
 
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        InvokeAiRocmProfile.CreateInstallProfile(pythonVersion);
+
     public override TorchIndex GetRecommendedTorchVersion()
     {
         if (Compat.IsMacOS && Compat.IsArm)
@@ -288,19 +293,10 @@ public class InvokeAI(
 
         if (isSupportedRocmInstall)
         {
-            var installProfile = InvokeAiRocmProfile.CreateInstallProfile(
-                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
-            );
-
-            progress?.Report(
-                new ProgressReport(-1f, "Installing Windows ROCm torch...", isIndeterminate: true)
-            );
-
-            await rocmPackageHelper
-                .InstallRocmTorchAsync(
+            await TryInstallRocmTorchAsync(
                     venvRunner,
+                    options,
                     installedPackage,
-                    installProfile,
                     progress,
                     onConsoleOutput,
                     cancellationToken
@@ -668,7 +664,11 @@ public class InvokeAI(
             return env;
         }
 
-        return env.SetItems(rocmPackageHelper.BuildLaunchEnvironment(InvokeAiRocmProfile.Default));
+        return env.SetItems(
+            rocmPackageHelper.BuildLaunchEnvironment(
+                RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+            )
+        );
     }
 
     private IReadOnlyList<string> GetLaunchNoticeLines(InstalledPackage installedPackage)

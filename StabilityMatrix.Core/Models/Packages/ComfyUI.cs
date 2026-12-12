@@ -535,12 +535,15 @@ public class ComfyUI(
 
         if (torchIndex == TorchIndex.Rocm && HasRocmSupport())
         {
+            var rocmProfile = RequireRocmProfile(
+                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
+            );
+
             // Torch installs first so the requirements below cannot resolve a CUDA build from PyPI.
-            await rocmPackageHelper
-                .InstallRocmTorchAsync(
+            await TryInstallRocmTorchAsync(
                     venvRunner,
+                    options,
                     installedPackage,
-                    ComfyRocmProfile.Default,
                     progress,
                     onConsoleOutput,
                     cancellationToken
@@ -548,7 +551,7 @@ public class ComfyUI(
                 .ConfigureAwait(false);
 
             var config = await rocmPackageHelper
-                .BuildRocmInstallConfigAsync(venvRunner, ComfyRocmProfile.Default, cancellationToken)
+                .BuildRocmInstallConfigAsync(venvRunner, rocmProfile, cancellationToken)
                 .ConfigureAwait(false);
 
             await StandardPipInstallProcessAsync(
@@ -743,6 +746,11 @@ public class ComfyUI(
     {
         return HasRocmSupport(rocmPackageHelper);
     }
+
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        ComfyRocmProfile.Default;
 
     private RocmCompatibilityResult GetRocmCompatibility()
     {
@@ -1279,7 +1287,9 @@ public class ComfyUI(
         if (!rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
             return env;
 
-        var rocmEnvironment = rocmPackageHelper.BuildLaunchEnvironment(ComfyRocmProfile.Default);
+        var rocmEnvironment = rocmPackageHelper.BuildLaunchEnvironment(
+            RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+        );
 
         return env.SetItems(rocmEnvironment);
     }

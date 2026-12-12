@@ -11,9 +11,11 @@ using StabilityMatrix.Core.Models.FileInterfaces;
 using StabilityMatrix.Core.Models.Packages.Config;
 using StabilityMatrix.Core.Models.Packages.Extensions;
 using StabilityMatrix.Core.Models.Progress;
+using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
 using StabilityMatrix.Core.Python;
 using StabilityMatrix.Core.Services;
+using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Core.Models.Packages;
 
@@ -24,7 +26,8 @@ public class VladAutomatic(
     IDownloadService downloadService,
     IPrerequisiteHelper prerequisiteHelper,
     IPyInstallationManager pyInstallationManager,
-    IPipWheelService pipWheelService
+    IPipWheelService pipWheelService,
+    IRocmPackageHelper rocmPackageHelper
 )
     : BaseGitPackage(
         githubApi,
@@ -62,6 +65,40 @@ public class VladAutomatic(
             TorchIndex.Rocm,
             TorchIndex.Zluda,
         };
+
+    public override TorchIndex GetRecommendedTorchVersion()
+    {
+        // SD.Next installs its own ROCm SDK and torch when it runs its installer, from the backend
+        // it was launched with, so the AMD choice only has to name a backend it can install here.
+        if (PrefersAmdGpu())
+        {
+            return GetAmdTorchIndex();
+        }
+
+        return base.GetRecommendedTorchVersion();
+    }
+
+    private TorchIndex GetAmdTorchIndex()
+    {
+        // Zluda is the Windows fallback. On Linux SD.Next installs from whatever ROCm the host has.
+        if (Compat.IsWindows && !RocmSupport.IsPublishedOnAmdStableFeed(ResolvedAmdGfxArch()))
+        {
+            return TorchIndex.Zluda;
+        }
+
+        return TorchIndex.Rocm;
+    }
+
+    private string? ResolvedAmdGfxArch() => rocmPackageHelper.GetCompatibility().ResolvedGfxArch;
+
+    private bool PrefersAmdGpu()
+    {
+        var preferredGpu = SettingsManager.Settings.PreferredGpu;
+        var preferAmd = preferredGpu?.IsAmd ?? HardwareHelper.HasAmdGpu();
+        var preferNvidia = preferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
+
+        return preferAmd && !preferNvidia;
+    }
 
     // https://github.com/vladmandic/automatic/blob/master/modules/shared.py#L324
     public override SharedFolderLayout SharedFolderLayout =>
@@ -196,6 +233,8 @@ public class VladAutomatic(
     public override string OutputFolderName => "outputs";
     public override IPackageExtensionManager ExtensionManager => new VladExtensionManager(this);
 
+    private bool DefaultsToAmdBackend(TorchIndex index) => PrefersAmdGpu() && GetAmdTorchIndex() == index;
+
     [SuppressMessage("ReSharper", "ArrangeObjectCreationWhenTypeNotEvident")]
     public override List<LaunchOptionDefinition> LaunchOptions =>
         [
@@ -262,14 +301,14 @@ public class VladAutomatic(
             {
                 Name = "Force use of AMD ROCm backend",
                 Type = LaunchOptionType.Bool,
-                InitialValue = HardwareHelper.PreferRocm(),
+                InitialValue = DefaultsToAmdBackend(TorchIndex.Rocm),
                 Options = ["--use-rocm"],
             },
             new()
             {
                 Name = "Force use of ZLUDA backend",
                 Type = LaunchOptionType.Bool,
-                InitialValue = HardwareHelper.PreferDirectMLOrZluda(),
+                InitialValue = DefaultsToAmdBackend(TorchIndex.Zluda),
                 Options = ["--use-zluda"],
             },
             new()

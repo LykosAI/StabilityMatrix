@@ -98,6 +98,18 @@ public static partial class RocmSupport
     }
 
     /// <summary>
+    /// True for targets AMD publishes device code for on its stable feed. The stable feed carries
+    /// gfx908 and newer, so Vega resolves through the nightly feed instead, and an architecture the
+    /// helper could not resolve is not claimed to be published.
+    /// </summary>
+    public static bool IsPublishedOnAmdStableFeed(string? gfxArch)
+    {
+        var canonicalArch = TryGetCanonicalArchitecture(gfxArch);
+
+        return canonicalArch is not null && !UsesNightlyMultiArchPythonPackageIndex(canonicalArch);
+    }
+
+    /// <summary>
     /// Normalised ISA target for any well-formed gfx name. A card from a family this build has no
     /// knowledge of is still identified, because the driver is the authority on which architecture is
     /// present; whether AMD publishes device code for it is decided when the install resolves its packages.
@@ -206,8 +218,7 @@ public static partial class RocmSupport
     {
         // Vega is only published on AMD's nightly feed. Every other target uses stable unless the package
         // profile pins a specific index.
-        var indexKind =
-            indexOverride
+        var indexKind = indexOverride
             ?? (
                 UsesNightlyMultiArchPythonPackageIndex(gfxArch)
                     ? RocmIndexKind.AmdNightly

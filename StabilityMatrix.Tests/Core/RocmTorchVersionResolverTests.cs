@@ -79,11 +79,26 @@ public class RocmTorchVersionResolverTests
     }
 
     [TestMethod]
-    public void SelectPairForTorch_ReturnsNullWhenOnlyAnAlphaExistsOnTheRuntime()
+    public void SelectPairForTorch_ReturnsNullWhenOnlyAnAlphaExistsOnStable()
     {
         Assert.IsNull(
             RocmTorchVersionResolver.SelectPairForTorch("2.15.0+rocm10.1.0", ["0.29.0a0+rocm10.1.0"])
         );
+    }
+
+    [TestMethod]
+    public void SelectPairForTorch_TakesTheAlphaOnNightly()
+    {
+        var vision = new[] { "0.29.2+rocm10.4.0a20261212", "0.30.0a0+rocm10.4.0a20261212" };
+
+        var pair = RocmTorchVersionResolver.SelectPairForTorch(
+            "2.15.0+rocm10.4.0a20261212",
+            vision,
+            allowPrerelease: true
+        );
+
+        Assert.IsNotNull(pair);
+        Assert.AreEqual("0.30.0a0+rocm10.4.0a20261212", pair.Value.Torchvision);
     }
 
     [DataTestMethod]

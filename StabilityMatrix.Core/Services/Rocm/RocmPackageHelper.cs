@@ -864,9 +864,9 @@ public class RocmPackageHelper : IRocmPackageHelper
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            // torchvision is always listed with pre-releases so a leading alpha is visible.
+            // Nightly can pair on an alpha, so its listing has to include pre-releases.
             var torchvisionIndex = await venvRunner
-                .PipIndex("torchvision", indexUrl, includePrerelease: true)
+                .PipIndex("torchvision", indexUrl, includePrerelease: usesNightlyIndex)
                 .ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -884,7 +884,8 @@ public class RocmPackageHelper : IRocmPackageHelper
             {
                 var pair = RocmTorchVersionResolver.SelectPairForTorch(
                     torchVersion,
-                    torchvisionIndex?.AvailableVersions
+                    torchvisionIndex?.AvailableVersions,
+                    allowPrerelease: usesNightlyIndex
                 );
 
                 if (pair is not { } selected)

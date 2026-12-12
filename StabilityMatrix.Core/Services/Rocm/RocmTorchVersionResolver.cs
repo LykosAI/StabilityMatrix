@@ -126,12 +126,13 @@ internal static class RocmTorchVersionResolver
 
     /// <summary>
     /// Picks the torchvision build for <paramref name="torchVersion"/> on the same ROCm runtime, exact label
-    /// first so a nightly pairs with its own date stamp, then the newest final. Both are returned with their
+    /// first so a nightly pairs with its own date stamp, then the newest build. Both are returned with their
     /// labels: pinning a base version alone lets pip choose a build from another runtime.
     /// </summary>
     public static (string Torch, string Torchvision)? SelectPairForTorch(
         string? torchVersion,
-        IReadOnlyList<string>? torchvisionVersions
+        IReadOnlyList<string>? torchvisionVersions,
+        bool allowPrerelease = false
     )
     {
         if (string.IsNullOrWhiteSpace(torchVersion) || torchvisionVersions is null)
@@ -160,12 +161,12 @@ internal static class RocmTorchVersionResolver
 
         var pool = exactMatches.Count > 0 ? exactMatches : runtimeMatches;
 
-        // Alphas are ignored: the feed now has a final for every runtime, so an alpha is only ever a leftover.
-        // pip lists newest first, so equal releases keep that order and the newest nightly date wins.
-        var newestFinal = pool.Where(version => !IsDevelopmentRelease(version) && !IsAlphaVersion(version))
+        // Nightly pairs on its own date stamp and may need an alpha; stable takes the newest final.
+        var newest = pool.Where(version => !IsDevelopmentRelease(version))
+            .Where(version => allowPrerelease || !IsAlphaVersion(version))
             .OrderByDescending(version => TryGetReleaseTriple(version) ?? (0, 0, 0))
             .FirstOrDefault();
 
-        return newestFinal is null ? null : (torchVersion, newestFinal);
+        return newest is null ? null : (torchVersion, newest);
     }
 }

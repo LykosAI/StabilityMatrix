@@ -35,7 +35,7 @@ public partial class Omnichar(
     public override string Author => "omnichar";
 
     public override string Blurb =>
-        "A node canvas for image and video where every frame keeps its history of takes. Runs Z-Image, Krea 2, FLUX.2, LTX and MiniMax H3 locally, with a LoRA trainer";
+        "A node canvas for image and video where every frame keeps its history of takes. Runs Z-Image, Krea 2, FLUX.2, Ideogram 4.6, LTX and MiniMax H3 locally, with a LoRA trainer for each";
 
     public override string LicenseType => "GPL-3.0";
     public override string LicenseUrl => "https://github.com/omnichar/OmniChar/blob/main/LICENSE";

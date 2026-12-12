@@ -3,14 +3,12 @@ using System.Globalization;
 namespace StabilityMatrix.Core.Services.Rocm;
 
 /// <summary>
-/// Resolves the ROCm torch/torchvision pairing. AMD's wheels declare no cross-constraints and the
-/// matched build may be published only as a pre-release, so the pair is resolved from the index.
+/// Version helpers for the ROCm torch trio. The pairing is not derived here: torchvision became ABI stable
+/// with 0.29 and stopped tracking torch minors, and a declared requirement is a floor that says nothing about
+/// the ROCm runtime. These helpers answer what the install flow needs to know about a version list.
 /// </summary>
 internal static class RocmTorchVersionResolver
 {
-    // torch 2.x pairs with torchvision 0.(x + 15): 2.14 -> 0.29, 2.15 -> 0.30.
-    private const int TorchvisionMinorOffset = 15;
-
     /// <summary>Strips a PEP 440 local label (for example <c>+rocm10.1.0</c>).</summary>
     public static string StripLocalVersion(string? version)
     {
@@ -21,119 +19,79 @@ internal static class RocmTorchVersionResolver
         return plusIndex < 0 ? version : version[..plusIndex];
     }
 
-    /// <summary>
-    /// Returns the <c>(major, minor)</c> release pair, ignoring pre-release/dev/post segments and the
-    /// local label. Returns <see langword="null"/> when the release segment cannot be parsed.
-    /// </summary>
-    public static (int Major, int Minor)? TryGetReleasePair(string? version)
+    /// <summary>Returns <see langword="true"/> for development releases (for example <c>2.15.0.dev20261006</c>).</summary>
+    public static bool IsDevelopmentRelease(string? version) =>
+        StripLocalVersion(version).Contains("dev", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True for alpha builds such as <c>0.29.0a0</c>. Used to ignore them.</summary>
+    public static bool IsAlphaVersion(string? version)
     {
         var core = StripLocalVersion(version);
-        if (string.IsNullOrWhiteSpace(core))
-            return null;
+        if (string.IsNullOrWhiteSpace(core) || IsDevelopmentRelease(core))
+            return false;
 
-        // Cut at the first character outside the numeric release (the "a0" in "0.29.0a0").
+        // Cut at the end of the numeric release so only the suffix is left to inspect. An rc in the local
+        // label (<c>+rocm10.4.0rc1</c>) is already gone at this point, and pip ignores local labels anyway.
         var end = 0;
         while (end < core.Length && (char.IsDigit(core[end]) || core[end] == '.'))
         {
             end++;
         }
 
-        var parts = core[..end].TrimEnd('.').Split('.');
-        if (
-            parts.Length < 2
-            || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var major)
-            || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var minor)
-        )
-        {
-            return null;
-        }
-
-        return (major, minor);
-    }
-
-    /// <summary>Returns <see langword="true"/> for development releases (for example <c>2.15.0.dev20261006</c>).</summary>
-    public static bool IsDevelopmentRelease(string? version) =>
-        StripLocalVersion(version).Contains("dev", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Derives the torchvision <c>(major, minor)</c> paired with a torch version, or <see langword="null"/> if unknown.</summary>
-    public static (int Major, int Minor)? ExpectedTorchvision(string? torchVersion)
-    {
-        if (TryGetReleasePair(torchVersion) is not { } torch)
-            return null;
-
-        // Only the torch 2.x line shares the torchvision 0.x versioning used by the AMD index.
-        if (torch.Major != 2)
-            return null;
-
-        return (0, torch.Minor + TorchvisionMinorOffset);
+        return core[end..].TrimStart('.').StartsWith('a');
     }
 
     /// <summary>
-    /// Selects the highest version whose release pair is <paramref name="expected"/> (input is in pip's
-    /// descending order), skipping development releases.
+    /// Parses the numeric release of a version into a comparable triple, ignoring pre-release and local
+    /// segments. Returns <see langword="null"/> when no release segment can be read.
     /// </summary>
-    public static string? SelectHighestMatching(
-        IReadOnlyList<string>? availableVersions,
-        (int Major, int Minor) expected
-    )
+    private static (int Major, int Minor, int Patch)? TryGetReleaseTriple(string? version)
     {
-        if (availableVersions is null)
+        var core = StripLocalVersion(version);
+        if (string.IsNullOrWhiteSpace(core))
             return null;
 
-        foreach (var version in availableVersions)
+        var parts = new List<int>(3);
+        var index = 0;
+
+        while (parts.Count < 3 && index < core.Length)
         {
-            if (!IsDevelopmentRelease(version) && TryGetReleasePair(version) == expected)
-                return StripLocalVersion(version);
-        }
+            var end = index;
+            while (end < core.Length && char.IsDigit(core[end]))
+            {
+                end++;
+            }
 
-        return null;
-    }
+            if (end == index)
+                break;
 
-    /// <summary>
-    /// Yields the distinct base versions (local labels stripped) in their original order, so local-label
-    /// variants (<c>2.14.0+rocm10.0.0</c> / <c>2.14.0+rocm10.1.0</c>) aren't walked twice.
-    /// </summary>
-    public static IEnumerable<string> DistinctByBaseVersion(IReadOnlyList<string>? versions)
-    {
-        if (versions is null)
-            yield break;
+            if (
+                !int.TryParse(core[index..end], NumberStyles.None, CultureInfo.InvariantCulture, out var part)
+            )
+            {
+                return null;
+            }
 
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            parts.Add(part);
+            index = end;
 
-        foreach (var version in versions)
-        {
-            var baseVersion = StripLocalVersion(version);
-            if (!string.IsNullOrWhiteSpace(baseVersion) && seen.Add(baseVersion))
-                yield return version;
-        }
-    }
-
-    /// <summary>
-    /// Selects the newest torch that has a paired torchvision build, walking down until one matches.
-    /// Returns the paired base versions (local labels stripped), or <see langword="null"/> if none pair.
-    /// </summary>
-    public static (string Torch, string Torchvision)? SelectHighestPair(
-        IReadOnlyList<string>? torchVersions,
-        IReadOnlyList<string>? torchvisionVersions
-    )
-    {
-        if (torchVersions is null || torchvisionVersions is null)
-            return null;
-
-        foreach (var torchVersion in DistinctByBaseVersion(torchVersions))
-        {
-            if (ExpectedTorchvision(torchVersion) is not { } expected)
+            if (index < core.Length && core[index] == '.')
+            {
+                index++;
                 continue;
+            }
 
-            if (SelectHighestMatching(torchvisionVersions, expected) is { } torchvisionVersion)
-                return (StripLocalVersion(torchVersion), torchvisionVersion);
+            break;
         }
 
-        return null;
+        if (parts.Count == 0)
+            return null;
+
+        return (parts[0], parts.Count > 1 ? parts[1] : 0, parts.Count > 2 ? parts[2] : 0);
     }
 
-    /// <summary>Returns the local version label (for example <c>+rocm10.2.0a20261007</c>), or empty.</summary>
-    public static string GetLocalVersion(string? version)
+    /// <summary>Local label including the plus, for example <c>+rocm10.2.0</c>, or empty when there is none.</summary>
+    public static string GetLocalLabel(string? version)
     {
         if (string.IsNullOrWhiteSpace(version))
             return string.Empty;
@@ -143,47 +101,71 @@ internal static class RocmTorchVersionResolver
     }
 
     /// <summary>
-    /// Selects the newest torch build that has a paired torchvision build carrying the same local label
-    /// (for example <c>+rocm10.2.0a20261007</c>), so both are pinned to the same dated snapshot. Returns
-    /// the full versions (local labels included), or <see langword="null"/> when no snapshot pairs.
+    /// Reduces the local label to the ROCm runtime, dropping a nightly stamp, so <c>+rocm10.2.0a20260917</c>
+    /// and <c>+rocm10.2.0</c> both answer <c>10.2.0</c>. Null when the version carries no ROCm label. torch
+    /// and torchvision must share it: a mixed pair installs and then fails at first use.
     /// </summary>
-    public static (string Torch, string Torchvision)? SelectHighestPairBySnapshot(
-        IReadOnlyList<string>? torchVersions,
+    public static string? TryGetRocmRuntimeLabel(string? version)
+    {
+        var label = GetLocalLabel(version);
+        if (label.Length == 0)
+            return null;
+
+        var withoutPlus = label[1..];
+        const string prefix = "rocm";
+
+        if (!withoutPlus.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var rest = withoutPlus[prefix.Length..];
+
+        // A nightly stamp starts at the first letter ("a20260917"), a release is numeric throughout.
+        var cut = rest.IndexOfAny(['a', 'b', 'r']);
+        return cut < 0 ? rest : rest[..cut];
+    }
+
+    /// <summary>
+    /// Picks the torchvision build for <paramref name="torchVersion"/> on the same ROCm runtime, exact label
+    /// first so a nightly pairs with its own date stamp, then the newest final. Both are returned with their
+    /// labels: pinning a base version alone lets pip choose a build from another runtime.
+    /// </summary>
+    public static (string Torch, string Torchvision)? SelectPairForTorch(
+        string? torchVersion,
         IReadOnlyList<string>? torchvisionVersions
     )
     {
-        if (torchVersions is null || torchvisionVersions is null)
+        if (string.IsNullOrWhiteSpace(torchVersion) || torchvisionVersions is null)
             return null;
 
-        // torchVersions is in pip's descending order, so the first matching snapshot is the newest.
-        foreach (var torchVersion in torchVersions)
-        {
-            if (IsDevelopmentRelease(torchVersion) || ExpectedTorchvision(torchVersion) is not { } expected)
-                continue;
+        var runtime = TryGetRocmRuntimeLabel(torchVersion);
+        if (runtime is null)
+            return null;
 
-            var localVersion = GetLocalVersion(torchVersion);
-            if (string.IsNullOrWhiteSpace(localVersion))
-                continue;
+        var runtimeMatches = torchvisionVersions
+            .Where(version =>
+                !string.IsNullOrWhiteSpace(version)
+                && string.Equals(TryGetRocmRuntimeLabel(version), runtime, StringComparison.OrdinalIgnoreCase)
+            )
+            .ToList();
 
-            foreach (var torchvisionVersion in torchvisionVersions)
-            {
-                if (IsDevelopmentRelease(torchvisionVersion))
-                    continue;
+        if (runtimeMatches.Count == 0)
+            return null;
 
-                if (
-                    TryGetReleasePair(torchvisionVersion) == expected
-                    && string.Equals(
-                        GetLocalVersion(torchvisionVersion),
-                        localVersion,
-                        StringComparison.OrdinalIgnoreCase
-                    )
-                )
-                {
-                    return (torchVersion, torchvisionVersion);
-                }
-            }
-        }
+        var torchLabel = GetLocalLabel(torchVersion);
+        var exactMatches = runtimeMatches
+            .Where(version =>
+                string.Equals(GetLocalLabel(version), torchLabel, StringComparison.OrdinalIgnoreCase)
+            )
+            .ToList();
 
-        return null;
+        var pool = exactMatches.Count > 0 ? exactMatches : runtimeMatches;
+
+        // Alphas are ignored: the feed now has a final for every runtime, so an alpha is only ever a leftover.
+        // pip lists newest first, so equal releases keep that order and the newest nightly date wins.
+        var newestFinal = pool.Where(version => !IsDevelopmentRelease(version) && !IsAlphaVersion(version))
+            .OrderByDescending(version => TryGetReleaseTriple(version) ?? (0, 0, 0))
+            .FirstOrDefault();
+
+        return newestFinal is null ? null : (torchVersion, newestFinal);
     }
 }

@@ -10,6 +10,13 @@ public static class ProcessRunner
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
+    /// <summary>
+    /// Sentinel value for an environment variable entry. When used as a value, the named variable is
+    /// removed from the child process environment instead of being set, which is how inherited system
+    /// settings are neutralized without passing an empty string that would still shadow the default.
+    /// </summary>
+    public const string UnsetEnvironmentVariable = "\0SM_UNSET\0";
+
     private const string UvSystemCertsVariable = "UV_SYSTEM_CERTS";
 
     // Managed Python/uv subprocesses should not inherit ambient Python/venv activation state.
@@ -123,7 +130,15 @@ public static class ProcessRunner
         var keys = new List<string>();
         foreach (var (key, value) in environmentVariables)
         {
-            info.EnvironmentVariables[key] = value;
+            if (value == UnsetEnvironmentVariable)
+            {
+                info.Environment.Remove(key);
+            }
+            else
+            {
+                info.EnvironmentVariables[key] = value;
+            }
+
             keys.Add(key);
         }
 

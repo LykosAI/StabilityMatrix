@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Injectio.Attributes;
 using NLog;
 using StabilityMatrix.Core.Exceptions;
@@ -25,26 +25,66 @@ public class RocmPackageHelper : IRocmPackageHelper
     private static readonly StringComparer EnvComparer = StringComparer.OrdinalIgnoreCase;
 
     private const string RocmSdkDevelPackageName = "rocm-sdk-devel";
-    private static readonly string[] WindowsLaunchNoticeLines =
+
+    // The ROCm torch install only ever needs to move the torch trio. Bundling or upgrading anything
+    // wider lets the resolver re-evaluate transitive dependencies against AMD's feed.
+    private static readonly string[] RocmTorchPackageNames = ["torch", "torchvision", "torchaudio"];
+    private static readonly string[] RocmTorchUpgradePackageArgs = BuildRepeatablePackageArgs(
+        "--upgrade-package",
+        RocmTorchPackageNames
+    );
+    private static readonly string[] RocmTorchReinstallPackageArgs = BuildRepeatablePackageArgs(
+        "--reinstall-package",
+        RocmTorchPackageNames
+    );
+    private static readonly string[] LaunchNoticeLines =
     [
-        "Stability Matrix Windows ROCm Notice: Windows AMD ROCm support is experimental. Please report any issues to Stability Matrix first so it can be determined whether the issue is package-specific.",
+        "Stability Matrix ROCm Notice: AMD ROCm support is experimental. Please report any issues to Stability Matrix first so it can be determined whether the issue is package-specific.",
         "Because this setup may not be officially supported by package developers, only contact upstream support for issues clearly caused by the package itself.",
     ];
 
     private readonly ISettingsManager settingsManager;
 
-    // Hardware enumeration is expensive and GPU state does not change during a session.
-    // Cache the resolved machine state once per singleton lifetime.
-    private readonly Lazy<RocmMachineState> machineState;
+    // Hardware enumeration is expensive, so the resolved state is kept. It is also keyed on the preferred
+    // GPU, because that preference is one of its inputs: the picker in Settings changes it mid-session, and
+    // an install started afterwards has to use the newly chosen card rather than the one resolved at launch.
+    private readonly object machineStateLock = new();
+    private RocmMachineState? cachedMachineState;
+    private string? cachedMachineStatePreference;
 
     public RocmPackageHelper(ISettingsManager settingsManager)
     {
         this.settingsManager = settingsManager;
-        machineState = new Lazy<RocmMachineState>(ResolveWindowsMachineState);
     }
 
     /// <summary>
-    /// Evaluates the current Windows machine state and returns the resolved ROCm compatibility result.
+    /// The machine state for the current preferred GPU, re-resolved whenever that preference changes.
+    /// </summary>
+    private RocmMachineState MachineState
+    {
+        get
+        {
+            // Index as well as name: two adapters can carry the same name, and switching between them is a
+            // real change of input even though the name alone would look identical.
+            var preference = settingsManager.Settings.PreferredGpu is { } preferredGpu
+                ? $"{preferredGpu.Index}:{preferredGpu.Name}"
+                : null;
+
+            lock (machineStateLock)
+            {
+                if (cachedMachineState is null || cachedMachineStatePreference != preference)
+                {
+                    cachedMachineState = ResolveMachineState();
+                    cachedMachineStatePreference = preference;
+                }
+
+                return cachedMachineState;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Evaluates the current machine state and returns the resolved ROCm compatibility result.
     /// </summary>
     public RocmCompatibilityResult GetCompatibility()
     {
@@ -52,12 +92,12 @@ public class RocmPackageHelper : IRocmPackageHelper
     }
 
     /// <summary>
-    /// Resolves launch-time ROCm runtime details from the current Windows machine state.
+    /// Resolves launch-time ROCm runtime details from the current machine state.
     /// This is used to build helper-managed environment variables for package launch.
     /// </summary>
     private RocmRuntimeContext ResolveRuntimeContext()
     {
-        var state = machineState.Value;
+        var state = MachineState;
         if (!state.IsCompatible)
         {
             return new RocmRuntimeContext
@@ -74,6 +114,8 @@ public class RocmPackageHelper : IRocmPackageHelper
             IsSupported = true,
             SelectedGpu = state.SelectedGpu,
             RuntimeGfxArch = state.RuntimeGfxArch,
+            AmdDeviceCount = state.AmdDeviceCount,
+            DeviceIndex = state.DeviceIndex,
         };
     }
 
@@ -101,101 +143,130 @@ public class RocmPackageHelper : IRocmPackageHelper
         return mergedEnvironment;
     }
 
-    private IReadOnlyList<string> GetWindowsLaunchNoticeLines()
+    private IReadOnlyList<string> GetLaunchNoticeLines()
     {
-        return WindowsLaunchNoticeLines;
+        return LaunchNoticeLines;
     }
 
     /// <inheritdoc />
-    public bool ShouldApplyWindowsLaunchEnvironment(TorchIndex selectedTorchIndex)
+    public bool ShouldApplyLaunchEnvironment(TorchIndex selectedTorchIndex)
     {
-        if (!Compat.IsWindows || selectedTorchIndex != TorchIndex.Rocm)
+        if (selectedTorchIndex != TorchIndex.Rocm)
             return false;
         return GetCompatibility().IsCompatible;
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<string> GetWindowsLaunchNoticeLines(TorchIndex selectedTorchIndex)
+    public IReadOnlyList<string> GetLaunchNoticeLines(TorchIndex selectedTorchIndex)
     {
-        return ShouldApplyWindowsLaunchEnvironment(selectedTorchIndex) ? GetWindowsLaunchNoticeLines() : [];
+        return ShouldApplyLaunchEnvironment(selectedTorchIndex) ? GetLaunchNoticeLines() : [];
     }
 
     /// <summary>
-    /// Ensures <c>rocm-sdk-devel</c> is installed from the ROCm multi-arch index.
-    /// It prefers a build whose date token matches the installed ROCm torch build and falls back to the latest available build when no exact match is available.
+    /// Ensures <c>rocm-sdk-devel</c> is installed from the resolved ROCm index, on the same ROCm line as
+    /// the installed torch build. Nightly builds match on their build date token, stable builds on the
+    /// ROCm version in torch's local label, and only when neither matches is the newest build used.
     /// </summary>
-    public async Task EnsureWindowsSdkDevelAsync(
+    public async Task EnsureRocmSdkDevelAsync(
         IPyVenvRunner venvRunner,
         IProgress<ProgressReport>? progress = null,
         Action<ProcessOutput>? onConsoleOutput = null,
         CancellationToken cancellationToken = default
     )
     {
-        var state = machineState.Value;
-        var multiArchPythonPackageIndexUrl = WindowsRocmSupport.GetMultiArchPythonPackageIndexUrl(
-            state.RuntimeGfxArch
-        );
+        var state = MachineState;
+        var target = RocmSupport.ResolveTarget(state.RuntimeGfxArch);
+
+        if (!target.SupportsSdkDevel)
+        {
+            Logger.Info(
+                "The {IndexKind} index does not publish {Package}; skipping the SDK devel step.",
+                target.IndexKind,
+                RocmSdkDevelPackageName
+            );
+            return;
+        }
+
+        var indexUrl = target.IndexUrl;
 
         var torchInfo = await venvRunner.PipShow("torch").ConfigureAwait(false);
         if (torchInfo is null)
         {
             throw new InvalidOperationException(
-                "torch is not installed in this environment. Install the Windows ROCm torch build first."
+                "torch is not installed in this environment. Install the ROCm torch build first."
             );
         }
 
-        if (!IsUsableWindowsNativeTorchBuild(torchInfo.Version, null))
+        if (!IsUsableRocmTorchBuild(torchInfo.Version, null))
         {
             throw new InvalidOperationException(
-                $"Installed torch is not a usable Windows ROCm build (detected version: {torchInfo.Version})."
+                $"Installed torch is not a usable ROCm build (detected version: {torchInfo.Version})."
             );
         }
 
         var nightlyBuildDateToken = TryGetNightlyBuildDateToken(torchInfo.Version);
+        var rocmVersion = TryGetRocmVersionLabel(torchInfo.Version);
         var installedRocmSdkDevel = await venvRunner.PipShow(RocmSdkDevelPackageName).ConfigureAwait(false);
+
+        // Already on the right line: a nightly build with the matching date token, or a stable build
+        // matching the ROCm version the torch wheel was compiled against.
         if (
-            !string.IsNullOrWhiteSpace(nightlyBuildDateToken)
-            && HasNightlyBuildDateToken(installedRocmSdkDevel?.Version, nightlyBuildDateToken)
+            (
+                !string.IsNullOrWhiteSpace(nightlyBuildDateToken)
+                && HasNightlyBuildDateToken(installedRocmSdkDevel?.Version, nightlyBuildDateToken)
+            ) || IsRocmSdkDevelMatch(installedRocmSdkDevel?.Version, rocmVersion)
         )
         {
             return;
         }
 
-        var indexResult = await venvRunner
-            .PipIndex(RocmSdkDevelPackageName, multiArchPythonPackageIndexUrl)
-            .ConfigureAwait(false);
+        var indexResult = await venvRunner.PipIndex(RocmSdkDevelPackageName, indexUrl).ConfigureAwait(false);
 
-        var latestVersion = indexResult?.AvailableVersions.FirstOrDefault();
-        var matchingVersion = string.IsNullOrWhiteSpace(nightlyBuildDateToken)
-            ? null
-            : indexResult?.AvailableVersions.FirstOrDefault(version =>
-                HasNightlyBuildDateToken(version, nightlyBuildDateToken)
-            );
-        var versionToInstall = matchingVersion ?? latestVersion;
+        var selection = SelectSdkDevelVersion(
+            indexResult?.AvailableVersions,
+            rocmVersion,
+            nightlyBuildDateToken
+        );
 
-        if (string.IsNullOrWhiteSpace(versionToInstall))
+        if (selection is not { } chosen)
         {
             throw new InvalidOperationException(
-                $"No {RocmSdkDevelPackageName} builds were found on the ROCm multi-arch index."
+                $"No {RocmSdkDevelPackageName} builds were found on the ROCm index."
             );
         }
+
+        var versionToInstall = chosen.Version;
+        var matchingVersion = chosen.IsExactMatch ? versionToInstall : null;
 
         if (!string.IsNullOrWhiteSpace(matchingVersion))
         {
             progress?.Report(
                 new ProgressReport(
                     -1f,
-                    $"Installing {RocmSdkDevelPackageName} {matchingVersion} for Windows ROCm...",
+                    $"Installing {RocmSdkDevelPackageName} {matchingVersion} for ROCm...",
                     isIndeterminate: true
                 )
             );
         }
         else
         {
+            if (!string.IsNullOrWhiteSpace(rocmVersion))
+            {
+                Logger.Warn(
+                    "No {Package} build matches the ROCm {RocmVersion} line of the installed torch "
+                        + "({TorchVersion}); installing {Version} instead. Builds against the development "
+                        + "SDK may then not load in this environment.",
+                    RocmSdkDevelPackageName,
+                    rocmVersion,
+                    torchInfo.Version,
+                    versionToInstall
+                );
+            }
+
             progress?.Report(
                 new ProgressReport(
                     -1f,
-                    $"Falling back to latest available {RocmSdkDevelPackageName} build {versionToInstall} for Windows ROCm...",
+                    $"Falling back to latest available {RocmSdkDevelPackageName} build {versionToInstall} for ROCm...",
                     isIndeterminate: true
                 )
             );
@@ -205,7 +276,7 @@ public class RocmPackageHelper : IRocmPackageHelper
             .PipInstall(
                 new PipInstallArgs()
                     .AddArg("--upgrade")
-                    .AddKeyedArgs("--index-url", ["--index-url", multiArchPythonPackageIndexUrl])
+                    .AddKeyedArgs("--index-url", ["--index-url", indexUrl])
                     .AddArg($"{RocmSdkDevelPackageName}=={versionToInstall}"),
                 onConsoleOutput
             )
@@ -213,17 +284,64 @@ public class RocmPackageHelper : IRocmPackageHelper
     }
 
     /// <summary>
-    /// Builds the standard pip install config for helper-managed Windows ROCm package installs.
+    /// Builds the standard pip install config for helper-managed ROCm package installs.
     /// </summary>
-    public PipInstallConfig BuildWindowsNativeInstallConfig(RocmPackageProfile profile)
+    public async Task<PipInstallConfig> BuildRocmInstallConfigAsync(
+        IPyVenvRunner venvRunner,
+        RocmPackageProfile profile,
+        CancellationToken cancellationToken = default
+    )
     {
-        return profile.InstallConfig with { SkipTorchInstall = true };
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var target = RocmSupport.ResolveTarget(MachineState.RuntimeGfxArch, profile.Index);
+        List<(string Name, string Version)> installed = [];
+
+        foreach (var packageName in RocmTorchPackageNames)
+        {
+            var info = await venvRunner.PipShow(packageName).ConfigureAwait(false);
+            if (info is not null)
+            {
+                installed.Add((packageName, info.Version));
+            }
+        }
+
+        return BuildRocmConstrainedInstallConfig(profile, target.IndexUrl, installed);
     }
 
     /// <summary>
-    /// Installs the ROCm torch wheel set from the multi-arch index and verifies that the resulting torch installation reports usable ROCm metadata.
+    /// Pins the already-installed torch trio into the profile's install config and adds the ROCm index as
+    /// an extra index. The pins carry the local label, which a PyPI wheel of the same public version
+    /// cannot satisfy, so a requirement that depends on torch resolves to the ROCm build instead of
+    /// pulling the CUDA build and its nvidia-* stack.
     /// </summary>
-    public async Task InstallWindowsNativeTorchAsync(
+    internal static PipInstallConfig BuildRocmConstrainedInstallConfig(
+        RocmPackageProfile profile,
+        string indexUrl,
+        IReadOnlyList<(string Name, string Version)> installedTorchPackages
+    )
+    {
+        var extraArgs = profile.InstallConfig.ExtraPipArgs.ToList();
+
+        if (installedTorchPackages.Count > 0)
+        {
+            extraArgs.Add("--extra-index-url");
+            extraArgs.Add(indexUrl);
+            extraArgs.AddRange(installedTorchPackages.Select(entry => $"{entry.Name}=={entry.Version}"));
+        }
+
+        return profile.InstallConfig with
+        {
+            SkipTorchInstall = true,
+            ExtraPipArgs = extraArgs,
+        };
+    }
+
+    /// <summary>
+    /// Installs the ROCm torch wheel set from the resolved index and verifies that the resulting torch
+    /// installation reports usable ROCm metadata.
+    /// </summary>
+    public async Task InstallRocmTorchAsync(
         IPyVenvRunner venvRunner,
         InstalledPackage installedPackage,
         RocmPackageProfile profile,
@@ -232,39 +350,47 @@ public class RocmPackageHelper : IRocmPackageHelper
         CancellationToken cancellationToken = default
     )
     {
-        var state = machineState.Value;
+        var state = MachineState;
         if (!state.IsCompatible)
         {
             throw new InvalidOperationException(
-                state.FailureReason ?? "Windows ROCm installation is not supported for the current machine."
+                state.FailureReason ?? "ROCm installation is not supported for the current machine."
             );
         }
 
-        var multiArchDeviceExtra = state.MultiArchDeviceExtra;
-
-        if (string.IsNullOrWhiteSpace(multiArchDeviceExtra))
-        {
-            throw new InvalidOperationException(
-                $"No Windows ROCm multi-arch device extra is available for '{state.RuntimeGfxArch ?? "unknown"}'."
-            );
-        }
+        var target = RocmSupport.ResolveTarget(state.RuntimeGfxArch, profile.Index);
 
         var installConfig = profile.InstallConfig;
-        var multiArchPythonPackageIndexUrl = WindowsRocmSupport.GetMultiArchPythonPackageIndexUrl(
-            state.RuntimeGfxArch
-        );
-        var usesNightlyIndex = WindowsRocmSupport.UsesNightlyMultiArchPythonPackageIndex(
-            state.RuntimeGfxArch
-        );
+        var indexUrl = target.IndexUrl;
+        var usesNightlyIndex = target.IndexKind == RocmIndexKind.AmdNightly;
 
-        // AMD's torchvision wheels carry no torch constraint, and the matched build may be published only
-        // as a pre-release that pip skips. Resolve the newest paired torch/torchvision and pin both.
+        // A fresh venv has no pip, and version discovery shells out to it.
+        await venvRunner.PipInstall("--upgrade pip wheel", onConsoleOutput).ConfigureAwait(false);
+
+        // AMD's feeds select device code through a per-architecture extra; the upstream PyTorch feeds
+        // either ship one multi-architecture wheel (e.g: 7.2) or explicitly force-install all device
+        // extras (e.g. 7.14), so an index without device extras is still installable.
+        if (target.SupportsDeviceExtras && target.DeviceExtra is { } deviceExtra)
+        {
+            await EnsureDevicePackageAvailableAsync(
+                    venvRunner,
+                    target,
+                    deviceExtra,
+                    state.RuntimeGfxArch,
+                    onConsoleOutput,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        // Pair torch with a torchvision on the same ROCm runtime, then verify the pair actually runs: the
+        // declared requirements do not express the runtime and are not always present.
         progress?.Report(new ProgressReport(-1f, "Resolving ROCm torch...", isIndeterminate: true));
 
-        var torchResolution = await ResolveTorchInstallAsync(
+        var torchCandidates = await ResolveTorchInstallCandidatesAsync(
                 venvRunner,
-                multiArchPythonPackageIndexUrl,
-                multiArchDeviceExtra,
+                indexUrl,
+                target.DeviceExtra,
                 usesNightlyIndex,
                 onConsoleOutput,
                 cancellationToken
@@ -273,219 +399,141 @@ public class RocmPackageHelper : IRocmPackageHelper
 
         progress?.Report(new ProgressReport(-1f, "Installing ROCm torch...", isIndeterminate: true));
 
-        var torchArgs = ApplyRocmTorchInstallOptions(
-            BuildRocmTorchArgs(
-                multiArchPythonPackageIndexUrl,
-                torchResolution.TorchSpecifier,
-                torchResolution.TorchvisionSpecifier
-            ),
-            installConfig,
-            installedPackage
-        );
-
-        if (torchResolution.AllowPrerelease)
-        {
-            torchArgs = torchArgs.AddArg("--pre");
-        }
-
-        await venvRunner.PipInstall(torchArgs, onConsoleOutput).ConfigureAwait(false);
-
-        if (installConfig.PostTorchInstallPipArgs.Any())
-        {
-            var postTorchInstallPipArgs = new PipInstallArgs([.. installConfig.PostTorchInstallPipArgs]);
-
-            if (installedPackage.PipOverrides != null)
-            {
-                postTorchInstallPipArgs = postTorchInstallPipArgs.WithUserOverrides(
-                    installedPackage.PipOverrides
-                );
-            }
-
-            await venvRunner.PipInstall(postTorchInstallPipArgs, onConsoleOutput).ConfigureAwait(false);
-        }
-
-        await VerifyWindowsNativeTorchInstallAsync(venvRunner, onConsoleOutput, cancellationToken)
+        await InstallFirstWorkingTorchAsync(
+                venvRunner,
+                installedPackage,
+                installConfig,
+                indexUrl,
+                torchCandidates,
+                onConsoleOutput,
+                cancellationToken
+            )
             .ConfigureAwait(false);
+
+        // A development SDK that is already present has to follow the torch build it sits beside, or the
+        // headers and libraries come from a different ROCm line than the runtime loading them.
+        if (await venvRunner.PipShow(RocmSdkDevelPackageName).ConfigureAwait(false) is not null)
+        {
+            await EnsureRocmSdkDevelAsync(venvRunner, progress, onConsoleOutput, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     /// <summary>
     /// Applies the profile's upgrade/reinstall flags and any user pip overrides to a ROCm torch install command.
+    /// Scope is deliberately limited to the torch trio. A blanket <c>--upgrade</c> lets the resolver move
+    /// transitive dependencies against AMD's feed, numpy foremost, where the only build may be
+    /// numpy 2.5.2 (cp312+). A blanket <c>--force-reinstall</c> reinstalls the whole graph for the same reason.
+    /// Packages that must follow the torch build, amd-torch-device-gfx* and triton, are exact-pinned by the
+    /// wheel metadata, so they are still replaced to satisfy the resolved pin.
     /// </summary>
-    private static PipInstallArgs ApplyRocmTorchInstallOptions(
+    internal static PipInstallArgs ApplyRocmTorchInstallOptions(
         PipInstallArgs args,
         PipInstallConfig installConfig,
-        InstalledPackage installedPackage
+        IEnumerable<PipPackageSpecifierOverride>? pipOverrides
     )
     {
         if (installConfig.UpgradePackages)
         {
-            args = args.AddArg("--upgrade");
+            args = args.AddKeyedArgs("--upgrade-package", RocmTorchUpgradePackageArgs);
         }
 
         if (installConfig.ForceReinstallTorch)
         {
-            args = args.AddArg("--force-reinstall");
+            args = args.AddKeyedArgs("--reinstall-package", RocmTorchReinstallPackageArgs);
         }
 
-        if (installedPackage.PipOverrides != null)
+        if (pipOverrides != null)
         {
-            args = args.WithUserOverrides(installedPackage.PipOverrides);
+            args = args.WithUserOverrides(pipOverrides.ToList());
         }
 
         return args;
     }
 
     /// <summary>
+    /// Expands a repeatable flag so each package gets its own <c>flag value</c> pair.
+    /// </summary>
+    private static string[] BuildRepeatablePackageArgs(string flag, IEnumerable<string> packages) =>
+        packages.SelectMany(package => new[] { flag, package }).ToArray();
+
+    /// <summary>
     /// Builds the pip args for the resolved torch/torchvision pair. The specs are keyed so a user
     /// override replaces the pin instead of being appended next to it (which pip cannot satisfy).
     /// </summary>
+    /// <summary>
+    /// Requirement form for a torch package on the resolved index: a per-architecture extra on AMD's
+    /// feeds, a plain requirement on the upstream PyTorch feeds, which ship one multi-architecture wheel
+    /// or all supported device libraries.
+    /// </summary>
+    internal static string BuildTorchSpecifier(string packageName, string? deviceExtra) =>
+        string.IsNullOrWhiteSpace(deviceExtra) ? packageName : $"{packageName}[{deviceExtra}]";
+
     internal static PipInstallArgs BuildRocmTorchArgs(
-        string multiArchPythonPackageIndexUrl,
+        string indexUrl,
         string torchSpecifier,
         string torchvisionSpecifier
     )
     {
         return new PipInstallArgs()
-            .AddKeyedArgs("--index-url", ["--index-url", multiArchPythonPackageIndexUrl])
+            .AddKeyedArgs("--index-url", ["--index-url", indexUrl])
             .AddArg(new Argument(key: "torch", value: torchSpecifier))
             .AddArg(new Argument(key: "torchvision", value: torchvisionSpecifier))
             .AddArg("torchaudio");
     }
 
     /// <summary>
-    /// Resolved torch and torchvision install specifiers, plus whether the install must allow
-    /// pre-releases (the fallback path where no paired build could be resolved).
+    /// Confirms the index publishes the device package for the resolved architecture before the install
+    /// starts. An architecture this build does not know, such as a newly released GPU, is accepted by the
+    /// compatibility gate, so this is where "AMD has not published device code for it yet" is caught, with a
+    /// message instead of a pip resolution failure. A failed lookup never blocks an install that would
+    /// otherwise work.
     /// </summary>
-    private readonly record struct TorchInstallResolution(
-        string TorchSpecifier,
-        string TorchvisionSpecifier,
-        bool AllowPrerelease
-    );
-
-    /// <summary>
-    /// Resolves the newest torch that has a paired torchvision on the ROCm index so both can be pinned;
-    /// falls back to unpinned, pre-release-allowing specifiers when no pair resolves.
-    /// </summary>
-    private async Task<TorchInstallResolution> ResolveTorchInstallAsync(
+    private static async Task EnsureDevicePackageAvailableAsync(
         IPyVenvRunner venvRunner,
-        string multiArchPythonPackageIndexUrl,
-        string multiArchDeviceExtra,
-        bool usesNightlyIndex,
+        RocmInstallTarget target,
+        string deviceExtra,
+        string? gfxArch,
         Action<ProcessOutput>? onConsoleOutput,
         CancellationToken cancellationToken
     )
     {
-        var torchSpecifierBase = $"torch[{multiArchDeviceExtra}]";
-        var torchvisionSpecifierBase = $"torchvision[{multiArchDeviceExtra}]";
+        var packageName = $"amd-torch-{deviceExtra}";
 
+        PipIndexResult? index;
         try
         {
-            // torch: finals only on the stable channel, pre/dev builds on the nightly channel.
-            var torchIndex = await venvRunner
-                .PipIndex("torch", multiArchPythonPackageIndexUrl, includePrerelease: usesNightlyIndex)
+            index = await venvRunner
+                .PipIndex(packageName, target.IndexUrl, includePrerelease: true)
                 .ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // torchvision: allow pre-releases so the matched alpha (e.g. 0.29.0a0) is visible.
-            var torchvisionIndex = await venvRunner
-                .PipIndex("torchvision", multiArchPythonPackageIndexUrl, includePrerelease: true)
-                .ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // On the nightly channel the local label carries the build date, so pin the newest snapshot
-            // that exists for both torch and the paired torchvision instead of letting pip pair builds
-            // from different dates.
-            if (usesNightlyIndex)
-            {
-                var snapshot = RocmTorchVersionResolver.SelectHighestPairBySnapshot(
-                    torchIndex?.AvailableVersions,
-                    torchvisionIndex?.AvailableVersions
-                );
-
-                if (snapshot is { } selectedSnapshot)
-                {
-                    Logger.Info(
-                        "Resolved ROCm nightly snapshot torch {TorchVersion} with torchvision {TorchvisionVersion}.",
-                        selectedSnapshot.Torch,
-                        selectedSnapshot.Torchvision
-                    );
-
-                    return new TorchInstallResolution(
-                        $"{torchSpecifierBase}=={selectedSnapshot.Torch}",
-                        $"{torchvisionSpecifierBase}=={selectedSnapshot.Torchvision}",
-                        AllowPrerelease: false
-                    );
-                }
-            }
-
-            var pair = RocmTorchVersionResolver.SelectHighestPair(
-                torchIndex?.AvailableVersions,
-                torchvisionIndex?.AvailableVersions
-            );
-
-            if (pair is { } selectedPair)
-            {
-                if (usesNightlyIndex)
-                {
-                    onConsoleOutput?.Invoke(
-                        ProcessOutput.FromStdErrLine(
-                            "ROCm: no nightly build shares the same date stamp for torch and torchvision; "
-                                + "falling back to the newest builds of each."
-                        )
-                    );
-                }
-
-                // pip lists versions in descending order, so the first entry is the newest torch.
-                var newestTorch = torchIndex?.AvailableVersions is { Count: > 0 } torchVersions
-                    ? RocmTorchVersionResolver.StripLocalVersion(torchVersions[0])
-                    : null;
-
-                if (
-                    !string.IsNullOrWhiteSpace(newestTorch)
-                    && !string.Equals(newestTorch, selectedPair.Torch, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    onConsoleOutput?.Invoke(
-                        ProcessOutput.FromStdErrLine(
-                            $"ROCm: torch {newestTorch} has no matching torchvision build on the index; "
-                                + $"using torch {selectedPair.Torch} instead."
-                        )
-                    );
-                }
-
-                Logger.Info(
-                    "Resolved ROCm torch {TorchVersion} with torchvision {TorchvisionVersion}.",
-                    selectedPair.Torch,
-                    selectedPair.Torchvision
-                );
-
-                return new TorchInstallResolution(
-                    $"{torchSpecifierBase}=={selectedPair.Torch}",
-                    $"{torchvisionSpecifierBase}=={selectedPair.Torchvision}",
-                    AllowPrerelease: false
-                );
-            }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception)
         {
             Logger.Warn(
                 exception,
-                "Failed to resolve a paired ROCm torch/torchvision set from the ROCm index."
+                "Could not check {Package} on the ROCm index; continuing with the install.",
+                packageName
             );
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (index?.AvailableVersions is { Count: > 0 })
+        {
+            return;
         }
 
         onConsoleOutput?.Invoke(
             ProcessOutput.FromStdErrLine(
-                "ROCm: no paired torch/torchvision build could be resolved from the index. "
-                    + "Falling back to the newest available builds."
+                $"ROCm: {packageName} is not published on the {target.IndexKind} index."
             )
         );
 
-        // Only widen to pre-releases on nightly, where pip would otherwise select an older final.
-        return new TorchInstallResolution(
-            torchSpecifierBase,
-            torchvisionSpecifierBase,
-            AllowPrerelease: usesNightlyIndex
+        throw new InvalidOperationException(
+            $"AMD's index publishes no '{packageName}', so there is no device code for "
+                + $"'{gfxArch ?? "this GPU"}' yet. ROCm cannot be installed for this GPU until AMD ships a "
+                + "device package, or until the package's index override names one that does."
         );
     }
 
@@ -495,7 +543,7 @@ public class RocmPackageHelper : IRocmPackageHelper
     /// </summary>
     private RocmCompatibilityResult BuildCompatibilityResult()
     {
-        var state = machineState.Value;
+        var state = MachineState;
 
         return new RocmCompatibilityResult
         {
@@ -506,7 +554,7 @@ public class RocmPackageHelper : IRocmPackageHelper
         };
     }
 
-    private RocmMachineState ResolveWindowsMachineState()
+    private RocmMachineState ResolveMachineState()
     {
         if (settingsManager.Settings.PreferredGpu is { } preferredGpu && !preferredGpu.IsAmd)
         {
@@ -529,21 +577,110 @@ public class RocmPackageHelper : IRocmPackageHelper
             };
         }
 
-        var supportedAmdGpus = amdGpus.Where(WindowsRocmSupport.IsSupportedGpu).ToList();
-        if (supportedAmdGpus.Count == 0)
+        var supportedAmdGpus = amdGpus.Where(RocmSupport.IsSupportedGpu).ToList();
+
+        // The driver answers on both platforms: KFD topology on Linux, OpenCL on Windows. Its answer can
+        // name an architecture the adapter-name table has never heard of, which is the point of asking it.
+        var driverDevices = RocmArchDetector.Devices;
+        var supportedDriverDevices = GetRocmCapableDevices(driverDevices);
+
+        // A weak integrated part is named and then refused outright. There is no device code worth
+        // installing for a Vega iGPU or a two-compute-unit RDNA2 part, and if a discrete card were present
+        // it would already be in the candidate list, so reaching this point means it is the only option.
+        var weakDevices = driverDevices
+            .Where(device => RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch))
+            .ToList();
+        if (supportedDriverDevices.Count == 0 && weakDevices.Count > 0)
+        {
+            var described = string.Join(
+                ", ",
+                weakDevices.Select(device =>
+                    $"{RocmSupport.TryGetCanonicalArchitecture(device.GfxArch)} ({device.ComputeUnits} units, {device.BoardName ?? "no board name"})"
+                )
+            );
+
+            return new RocmMachineState
+            {
+                IsCompatible = false,
+                FailureReason =
+                    $"Only an integrated GPU without practical ROCm support was detected: {described}. "
+                    + "ROCm is not offered for this part; use the DirectML or ZLUDA package instead.",
+            };
+        }
+
+        // Only fail when neither source produced a supported architecture.
+        if (supportedAmdGpus.Count == 0 && supportedDriverDevices.Count == 0)
         {
             return new RocmMachineState
             {
                 IsCompatible = false,
-                FailureReason = "No AMD GPU with a supported Windows ROCm architecture was detected.",
+                FailureReason = "No AMD GPU with a supported ROCm architecture was detected.",
             };
         }
 
-        var selectedGpu = TryResolvePreferredAmdGpu(supportedAmdGpus, settingsManager.Settings.PreferredGpu)
-            ?? supportedAmdGpus.First();
-        var runtimeGfxArch = WindowsRocmSupport.TryGetCanonicalArchitecture(selectedGpu.GetAmdGfxArch())
+        var preferredAdapter = TryResolvePreferredAmdGpu(amdGpus, settingsManager.Settings.PreferredGpu);
+        var driverDevice = ChooseDriverDevice(supportedDriverDevices, preferredAdapter?.Name);
+        var detectedArch = driverDevice is null
+            ? null
+            : RocmSupport.TryGetCanonicalArchitecture(driverDevice.GfxArch);
+
+        var selectedGpu = ResolveAdapterForDevice(amdGpus, supportedAmdGpus, preferredAdapter, driverDevice);
+
+        var runtimeGfxArch = detectedArch
+            ?? (
+                selectedGpu is null
+                    ? null
+                    : RocmSupport.TryGetCanonicalArchitecture(selectedGpu.GetAmdGfxArch())
+            )
             ?? GetSupportedFallbackGfxArch(supportedAmdGpus);
+
+        if (!string.IsNullOrWhiteSpace(runtimeGfxArch))
+        {
+            Logger.Info(
+                "ROCm machine state: arch {GfxArch} from {Source}, adapter {Adapter}, {DeviceCount} supported device(s) of {ReportedCount} reported.",
+                runtimeGfxArch,
+                driverDevice?.Source ?? "adapter name table",
+                selectedGpu?.Name ?? "none",
+                supportedDriverDevices.Count,
+                driverDevices.Count
+            );
+
+            if (!RocmSupport.IsKnownArchitecture(runtimeGfxArch))
+            {
+                Logger.Info(
+                    "ROCm: {GfxArch} is not an architecture this build knows, so the install checks the index for its device package and environment defaults stay conservative.",
+                    runtimeGfxArch
+                );
+            }
+        }
+
         var isCompatible = !string.IsNullOrWhiteSpace(runtimeGfxArch);
+
+        if (isCompatible)
+        {
+            Logger.Info(
+                "ROCm machine state: arch {GfxArch} from {Source}, adapter {Adapter}, {DeviceCount} AMD device(s) reported by the driver, {DetectedCount} supported.",
+                runtimeGfxArch,
+                driverDevice?.Source ?? "adapter name table",
+                selectedGpu?.Name ?? "none",
+                driverDevices.Count,
+                supportedDriverDevices.Count
+            );
+
+            var architectures = supportedDriverDevices
+                .Select(device => device.GfxArch)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (architectures.Count > 1)
+            {
+                Logger.Info(
+                    "ROCm: several supported architectures are present ({Architectures}); only {Chosen} receives a device package.",
+                    string.Join(", ", architectures),
+                    runtimeGfxArch
+                );
+            }
+        }
 
         return new RocmMachineState
         {
@@ -553,9 +690,98 @@ public class RocmPackageHelper : IRocmPackageHelper
                 : "No supported AMD GFX architecture could be resolved for ROCm.",
             SelectedGpu = selectedGpu,
             RuntimeGfxArch = runtimeGfxArch,
-            MultiArchDeviceExtra = WindowsRocmSupport.TryGetMultiArchDeviceExtra(runtimeGfxArch),
+            AmdDeviceCount = driverDevices.Count > 0 ? driverDevices.Count : amdGpus.Count,
+            DeviceIndex = driverDevice?.DeviceIndex,
         };
     }
+
+    /// <summary>
+    /// Device the install should target: the one whose board name matches the preferred adapter, otherwise
+    /// the one with the most compute units. Deterministic, and never null when the list is not empty, so an
+    /// APU reporting more shared memory than a card has VRAM cannot win on memory alone.
+    /// </summary>
+    internal static RocmDetectedDevice? ChooseDriverDevice(
+        IReadOnlyList<RocmDetectedDevice> devices,
+        string? preferredAdapterName
+    )
+    {
+        if (devices.Count == 0)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(preferredAdapterName))
+        {
+            var matches = devices
+                .Where(device => BoardNameMatches(device.BoardName, preferredAdapterName))
+                .ToList();
+
+            if (matches.Count == 1)
+            {
+                return matches[0];
+            }
+        }
+
+        return devices
+            .OrderByDescending(device => device.ComputeUnits)
+            .ThenBy(device => device.DeviceIndex)
+            .First();
+    }
+
+    /// <summary>
+    /// Adapter belonging to the chosen device, for the state record: by board name, then the user's
+    /// preference, then the device's position among the AMD adapters, then the first supported adapter.
+    /// </summary>
+    internal static GpuInfo? ResolveAdapterForDevice(
+        IReadOnlyList<GpuInfo> amdGpus,
+        IReadOnlyList<GpuInfo> supportedAmdGpus,
+        GpuInfo? preferredAdapter,
+        RocmDetectedDevice? device
+    )
+    {
+        if (device?.BoardName is { } boardName)
+        {
+            var named = amdGpus.Where(gpu => BoardNameMatches(boardName, gpu.Name)).ToList();
+
+            // More than one adapter can carry the same board name, for instance when the same card appears
+            // twice in the display class. Requiring exactly one match used to fall through to a positional
+            // guess, which is how a device on gfx1201 ended up labelled with an unrelated APU.
+            if (named.Count > 0)
+            {
+                if (preferredAdapter is not null && named.Contains(preferredAdapter))
+                {
+                    return preferredAdapter;
+                }
+
+                return named[0];
+            }
+        }
+
+        if (preferredAdapter is not null)
+        {
+            return preferredAdapter;
+        }
+
+        // No positional fallback on purpose. RocmDetectedDevice.DeviceIndex is a position in the driver's
+        // device list, and the adapter list is a different list in a different order, so indexing one with
+        // the other only produces a confident wrong answer.
+
+        return supportedAmdGpus.FirstOrDefault() ?? amdGpus.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Driver devices worth installing ROCm for: well-formed gfx targets that are not weak integrated parts.
+    /// Shared so the installer, the machine state and the hardware helpers all answer the same question.
+    /// </summary>
+    internal static List<RocmDetectedDevice> GetRocmCapableDevices(IEnumerable<RocmDetectedDevice> devices) =>
+        devices
+            .Where(device => RocmSupport.TryGetCanonicalArchitecture(device.GfxArch) is not null)
+            .Where(device => !RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch))
+            .ToList();
+
+    /// <summary>Board name pairing, shared with the hardware helpers so both answer the same question.</summary>
+    internal static bool BoardNameMatches(string? boardName, string? adapterName) =>
+        RocmSupport.BoardNamesMatch(boardName, adapterName);
 
     /// <summary>
     /// Returns AMD GPUs from Stability Matrix's internal hardware model.
@@ -598,15 +824,236 @@ public class RocmPackageHelper : IRocmPackageHelper
     private static string? GetSupportedFallbackGfxArch(IEnumerable<GpuInfo> availableGpus)
     {
         return availableGpus
-            .Where(WindowsRocmSupport.IsSupportedGpu)
-            .Select(gpu => WindowsRocmSupport.TryGetCanonicalArchitecture(gpu.GetAmdGfxArch()))
-            .FirstOrDefault(WindowsRocmSupport.IsSupportedArchitecture);
+            .Where(RocmSupport.IsSupportedGpu)
+            .Select(gpu => RocmSupport.TryGetCanonicalArchitecture(gpu.GetAmdGfxArch()))
+            .FirstOrDefault(RocmSupport.IsSupportedArchitecture);
+    }
+
+    private const int TorchPinCount = 2;
+
+    private readonly record struct TorchInstallCandidate(
+        string TorchSpecifier,
+        string TorchvisionSpecifier,
+        bool AllowPrerelease
+    );
+
+    /// <summary>
+    /// Builds the torch candidates, newest first, each pinned to a torchvision on the same ROCm runtime. A
+    /// final unpinned candidate covers a runtime whose torch ships before its torchvision, and an index that
+    /// will not answer the listing.
+    /// </summary>
+    private async Task<IReadOnlyList<TorchInstallCandidate>> ResolveTorchInstallCandidatesAsync(
+        IPyVenvRunner venvRunner,
+        string indexUrl,
+        string? deviceExtra,
+        bool usesNightlyIndex,
+        Action<ProcessOutput>? onConsoleOutput,
+        CancellationToken cancellationToken
+    )
+    {
+        var torchSpecifierBase = BuildTorchSpecifier("torch", deviceExtra);
+        var torchvisionSpecifierBase = BuildTorchSpecifier("torchvision", deviceExtra);
+        var candidates = new List<TorchInstallCandidate>(TorchPinCount + 1);
+
+        try
+        {
+            // torch: finals only on the stable channel, pre/dev builds on the nightly channel.
+            var torchIndex = await venvRunner
+                .PipIndex("torch", indexUrl, includePrerelease: usesNightlyIndex)
+                .ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // torchvision is always listed with pre-releases so a leading alpha is visible.
+            var torchvisionIndex = await venvRunner
+                .PipIndex("torchvision", indexUrl, includePrerelease: true)
+                .ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var torchVersions = (torchIndex?.AvailableVersions ?? [])
+                .Where(version => !string.IsNullOrWhiteSpace(version))
+                .Where(version => usesNightlyIndex || !RocmTorchVersionResolver.IsDevelopmentRelease(version))
+                .Take(TorchPinCount);
+
+            // One candidate per torch release: the same minor is published for several runtimes, and a pair
+            // is only counted once one of them has a torchvision.
+            var pairedReleases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var torchVersion in torchVersions)
+            {
+                var pair = RocmTorchVersionResolver.SelectPairForTorch(
+                    torchVersion,
+                    torchvisionIndex?.AvailableVersions
+                );
+
+                if (pair is not { } selected)
+                {
+                    var runtime = RocmTorchVersionResolver.TryGetRocmRuntimeLabel(torchVersion) ?? "unknown";
+
+                    onConsoleOutput?.Invoke(
+                        ProcessOutput.FromStdErrLine(
+                            $"ROCm: no torchvision build on runtime {runtime} accepts torch {torchVersion}; trying an older torch."
+                        )
+                    );
+                    continue;
+                }
+
+                if (!pairedReleases.Add(RocmTorchVersionResolver.StripLocalVersion(torchVersion)))
+                {
+                    continue;
+                }
+
+                candidates.Add(
+                    new TorchInstallCandidate(
+                        $"{torchSpecifierBase}=={selected.Torch}",
+                        $"{torchvisionSpecifierBase}=={selected.Torchvision}",
+                        AllowPrerelease: usesNightlyIndex
+                    )
+                );
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Logger.Warn(exception, "Failed to list ROCm torch versions from the ROCm index.");
+        }
+
+        candidates.Add(
+            new TorchInstallCandidate(torchSpecifierBase, torchvisionSpecifierBase, usesNightlyIndex)
+        );
+
+        foreach (var candidate in candidates)
+        {
+            Logger.Info(
+                "ROCm torch install candidate: {Torch} with {Torchvision} (allow prerelease: {AllowPrerelease})",
+                candidate.TorchSpecifier,
+                candidate.TorchvisionSpecifier,
+                candidate.AllowPrerelease
+            );
+        }
+
+        return candidates;
+    }
+
+    /// <summary>
+    /// Installs candidates until one verifies. Acceptance depends on the installed build running, not on the
+    /// declared requirements, which cannot express the ROCm runtime.
+    /// </summary>
+    private async Task InstallFirstWorkingTorchAsync(
+        IPyVenvRunner venvRunner,
+        InstalledPackage installedPackage,
+        PipInstallConfig installConfig,
+        string indexUrl,
+        IReadOnlyList<TorchInstallCandidate> candidates,
+        Action<ProcessOutput>? onConsoleOutput,
+        CancellationToken cancellationToken
+    )
+    {
+        Exception? lastFailure = null;
+
+        foreach (var candidate in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var torchArgs = ApplyRocmTorchInstallOptions(
+                BuildRocmTorchArgs(indexUrl, candidate.TorchSpecifier, candidate.TorchvisionSpecifier),
+                installConfig,
+                installedPackage.PipOverrides
+            );
+
+            if (candidate.AllowPrerelease)
+            {
+                torchArgs = torchArgs.AddArg("--pre");
+            }
+
+            try
+            {
+                await venvRunner.PipInstall(torchArgs, onConsoleOutput).ConfigureAwait(false);
+
+                if (installConfig.PostTorchInstallPipArgs.Any())
+                {
+                    var postTorchInstallPipArgs = new PipInstallArgs([
+                        .. installConfig.PostTorchInstallPipArgs,
+                    ]);
+
+                    if (installedPackage.PipOverrides != null)
+                    {
+                        postTorchInstallPipArgs = postTorchInstallPipArgs.WithUserOverrides(
+                            installedPackage.PipOverrides
+                        );
+                    }
+
+                    await venvRunner
+                        .PipInstall(postTorchInstallPipArgs, onConsoleOutput)
+                        .ConfigureAwait(false);
+                }
+
+                await VerifyRocmTorchInstallAsync(venvRunner, onConsoleOutput, cancellationToken)
+                    .ConfigureAwait(false);
+
+                return;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                lastFailure = exception;
+
+                Logger.Warn(
+                    exception,
+                    "ROCm torch install candidate failed: {Torch} with {Torchvision}",
+                    candidate.TorchSpecifier,
+                    candidate.TorchvisionSpecifier
+                );
+
+                onConsoleOutput?.Invoke(
+                    ProcessOutput.FromStdErrLine(
+                        $"ROCm: {candidate.TorchSpecifier} with {candidate.TorchvisionSpecifier} did not install or verify; trying the next candidate."
+                    )
+                );
+            }
+        }
+
+        throw new InvalidOperationException(
+            "No ROCm torch and torchvision combination could be installed and verified on this machine.",
+            lastFailure
+        );
+    }
+
+    private const string RocmTorchVerificationWarningMessage =
+        "WARNING: {0}: torch and torchvision did not import correctly after the installation finished. The"
+        + " installation has completed and the package remains launchable, but it will most likely fail when"
+        + " started. The ROCm wheels come from AMD's ROCm index or from PyTorch's own index rather than from"
+        + " this application, so a published wheel set that does not match this machine is the usual cause."
+        + " This may be due to an upstream change that may need to be investigated and updated for in"
+        + " Stability Matrix. Please report this to the Stability Matrix developers, on GitHub at"
+        + " https://github.com/LykosAI/StabilityMatrix/issues or on Discord, and include the install output"
+        + " above.";
+
+    /// <inheritdoc />
+    public async Task VerifyInstalledRocmTorchAsync(
+        IPyVenvRunner venvRunner,
+        string packageName,
+        Action<ProcessOutput>? onConsoleOutput = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        try
+        {
+            await VerifyRocmTorchInstallAsync(venvRunner, onConsoleOutput, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            throw new InvalidOperationException(
+                $"{string.Format(RocmTorchVerificationWarningMessage, packageName)} ({exception.Message})",
+                exception
+            );
+        }
     }
 
     /// <summary>
     /// Verifies that the installed torch build still reports usable ROCm metadata after helper-managed installs complete.
     /// </summary>
-    private static async Task VerifyWindowsNativeTorchInstallAsync(
+    private static async Task VerifyRocmTorchInstallAsync(
         IPyVenvRunner venvRunner,
         Action<ProcessOutput>? onConsoleOutput,
         CancellationToken cancellationToken
@@ -617,12 +1064,12 @@ public class RocmPackageHelper : IRocmPackageHelper
         var torchInfo = await venvRunner.PipShow("torch").ConfigureAwait(false);
         if (torchInfo is null)
         {
-            throw new InvalidOperationException("torch was not installed after Windows ROCm setup.");
+            throw new InvalidOperationException("torch was not installed after ROCm setup.");
         }
 
         var verificationResult = await venvRunner
             .Run(
-                "-c \"import json, torch, torchvision; print(json.dumps({'version': torch.__version__, 'torchvision': torchvision.__version__, 'hip': torch.version.hip, 'cuda': torch.cuda.is_available()}))\""
+                "-c \"import json, torch, torchvision; boxes = torch.tensor([[0.0, 0.0, 10.0, 10.0]]); scores = torch.tensor([0.9]); torchvision.ops.nms(boxes, scores, 0.5); print(json.dumps({'version': torch.__version__, 'torchvision': torchvision.__version__, 'hip': torch.version.hip, 'cuda': torch.cuda.is_available(), 'torchvision_ops': True}))\""
             )
             .ConfigureAwait(false);
 
@@ -670,20 +1117,30 @@ public class RocmPackageHelper : IRocmPackageHelper
             var hipVersion = root.TryGetProperty("hip", out var hipElement) ? hipElement.GetString() : null;
             var cudaAvailable = root.TryGetProperty("cuda", out var cudaElement) && cudaElement.GetBoolean();
 
-            if (!IsUsableWindowsNativeTorchBuild(version, hipVersion))
+            if (!IsUsableRocmTorchBuild(version, hipVersion))
             {
                 throw new InvalidOperationException(
                     $"Installed torch is not a usable ROCm build. Verification output: {verificationOutput}"
                 );
             }
 
-            // AMD's torchvision wheels declare no torch version constraint, so an ABI-mismatched pair only
-            // fails at import time. Importing it here surfaces that as an install failure instead of a
-            // confusing runtime error later.
+            // A torchvision whose requirement is missing or loose only fails when used, so the probe ran a
+            // compiled op and this is where that surfaces as an install failure.
             if (string.IsNullOrWhiteSpace(torchvisionVersion))
             {
                 throw new InvalidOperationException(
                     $"Installed torchvision could not be imported. Verification output: {verificationOutput}"
+                );
+            }
+
+            // Importing can succeed while the compiled extension is unusable.
+            var torchvisionOps =
+                root.TryGetProperty("torchvision_ops", out var opsElement) && opsElement.GetBoolean();
+
+            if (!torchvisionOps)
+            {
+                throw new InvalidOperationException(
+                    $"Installed torchvision compiled ops could not run. Verification output: {verificationOutput}"
                 );
             }
 
@@ -704,7 +1161,7 @@ public class RocmPackageHelper : IRocmPackageHelper
         }
     }
 
-    internal static bool IsUsableWindowsNativeTorchBuild(string? version, string? hipVersion)
+    internal static bool IsUsableRocmTorchBuild(string? version, string? hipVersion)
     {
         if (!string.IsNullOrWhiteSpace(hipVersion))
             return true;
@@ -735,6 +1192,87 @@ public class RocmPackageHelper : IRocmPackageHelper
         return !string.IsNullOrWhiteSpace(version)
             && !string.IsNullOrWhiteSpace(nightlyBuildDateToken)
             && version.Contains($"dev{nightlyBuildDateToken}", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// ROCm version a torch build was compiled against, taken from its local label: 2.14.0+rocm10.0.0
+    /// becomes 10.0.0. Returns null when the build carries no rocm local label.
+    /// </summary>
+    internal static string? TryGetRocmVersionLabel(string? torchVersion)
+    {
+        if (string.IsNullOrWhiteSpace(torchVersion))
+        {
+            return null;
+        }
+
+        var plusIndex = torchVersion.IndexOf('+');
+        if (plusIndex < 0 || plusIndex == torchVersion.Length - 1)
+        {
+            return null;
+        }
+
+        var localLabel = torchVersion[(plusIndex + 1)..].Trim();
+        const string prefix = "rocm";
+        if (!localLabel.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var version = localLabel[prefix.Length..].Trim();
+        return version.Length == 0 ? null : version;
+    }
+
+    /// <summary>True when a rocm-sdk-devel build sits on the given ROCm version line.</summary>
+    internal static bool IsRocmSdkDevelMatch(string? sdkDevelVersion, string? rocmVersion)
+    {
+        return !string.IsNullOrWhiteSpace(sdkDevelVersion)
+            && !string.IsNullOrWhiteSpace(rocmVersion)
+            && string.Equals(sdkDevelVersion.Trim(), rocmVersion.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A rocm-sdk-devel build to install, and whether it matched the torch build exactly.</summary>
+    internal readonly record struct SdkDevelSelection(string Version, bool IsExactMatch);
+
+    /// <summary>
+    /// Chooses the rocm-sdk-devel build for a torch install: the nightly build date token first, then the
+    /// ROCm line of the torch wheel, and the newest published build only when neither matches.
+    /// </summary>
+    internal static SdkDevelSelection? SelectSdkDevelVersion(
+        IReadOnlyList<string>? availableVersions,
+        string? rocmVersion,
+        string? nightlyBuildDateToken
+    )
+    {
+        if (availableVersions is null || availableVersions.Count == 0)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(nightlyBuildDateToken))
+        {
+            var nightly = availableVersions.FirstOrDefault(version =>
+                HasNightlyBuildDateToken(version, nightlyBuildDateToken)
+            );
+
+            if (nightly is not null)
+            {
+                return new SdkDevelSelection(nightly, true);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(rocmVersion))
+        {
+            var exact = availableVersions.FirstOrDefault(version =>
+                IsRocmSdkDevelMatch(version, rocmVersion)
+            );
+
+            if (exact is not null)
+            {
+                return new SdkDevelSelection(exact, true);
+            }
+        }
+
+        return new SdkDevelSelection(availableVersions[0], false);
     }
 
     internal static string? TryExtractJsonObject(string output)
@@ -773,8 +1311,33 @@ public class RocmPackageHelper : IRocmPackageHelper
         var gfxArch = runtimeContext.RuntimeGfxArch;
 
         ApplyDefaultLaunchEnvironment(environment, gfxArch, options);
+        ApplyDeviceVisibility(environment, runtimeContext);
 
         return environment;
+    }
+
+    /// <summary>
+    /// Pins the runtime to the GPU the helper selected when the machine exposes more than one, so an APU
+    /// that enumerates first cannot become the device an app opens. <c>ROCR_VISIBLE_DEVICES</c> is the
+    /// lowest device filter and the runtime renumbers what remains from zero. Single-GPU machines are
+    /// left alone, as are machines whose selection has no device index.
+    /// </summary>
+    internal static void ApplyDeviceVisibility(
+        IDictionary<string, string> environment,
+        RocmRuntimeContext runtimeContext
+    )
+    {
+        if (runtimeContext.AmdDeviceCount <= 1 || runtimeContext.DeviceIndex is not { } deviceIndex)
+        {
+            return;
+        }
+
+        environment["ROCR_VISIBLE_DEVICES"] = deviceIndex.ToString();
+        Logger.Info(
+            "Pinning ROCm device visibility to device {Index} of {Count}.",
+            deviceIndex,
+            runtimeContext.AmdDeviceCount
+        );
     }
 
     private void ApplyDefaultLaunchEnvironment(
@@ -789,12 +1352,12 @@ public class RocmPackageHelper : IRocmPackageHelper
         SetIfNotNull(environment, "MIOPEN_FIND_ENFORCE", options.MiopenFindEnforce);
         SetIfNotNull(environment, "PYTORCH_ALLOC_CONF", options.PyTorchAllocConf);
 
-        if (options.ApplyAotritonExperimental && WindowsRocmSupport.SupportsAotritonExperimental(gfxArch))
+        if (options.ApplyAotritonExperimental && RocmSupport.SupportsAotritonExperimental(gfxArch))
         {
             environment["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"] = "1";
         }
 
-        if (options.ApplyLegacySdpFallback && WindowsRocmSupport.IsLegacyArchitecture(gfxArch))
+        if (options.ApplyLegacySdpFallback && RocmSupport.PreferMathSdpaFallback(gfxArch))
         {
             environment["TORCH_BACKENDS_CUDA_FLASH_SDP_ENABLED"] = "0";
             environment["TORCH_BACKENDS_CUDA_MEM_EFF_SDP_ENABLED"] = "0";
@@ -832,6 +1395,13 @@ public class RocmPackageHelper : IRocmPackageHelper
             }
         }
 
+        // Neutralize inherited system ROCm/HIP SDK variables so the venv's self-contained SDK is used.
+        // User overrides below can still intentionally re-set these keys.
+        if (options.SanitizeRocmSdkEnvironment)
+        {
+            ApplyRocmSdkEnvironmentSanitization(merged);
+        }
+
         if (
             options.IncludeUserOverrides
             && settingsManager.Settings.EnvironmentVariables is { Count: > 0 } userOverrides
@@ -844,5 +1414,17 @@ public class RocmPackageHelper : IRocmPackageHelper
         }
 
         return merged;
+    }
+
+    /// <summary>
+    /// Marks the inherited system ROCm/HIP SDK variables for removal from the child process, so the
+    /// venv's self-contained SDK wins over any system install that happens to be on PATH.
+    /// </summary>
+    internal static void ApplyRocmSdkEnvironmentSanitization(IDictionary<string, string> environment)
+    {
+        foreach (var key in RocmSupport.ConflictingRocmEnvironmentVariables)
+        {
+            environment[key] = ProcessRunner.UnsetEnvironmentVariable;
+        }
     }
 }

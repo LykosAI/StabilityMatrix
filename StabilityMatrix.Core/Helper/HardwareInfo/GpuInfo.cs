@@ -1,4 +1,5 @@
 ﻿using StabilityMatrix.Core.Models.Rocm;
+using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Core.Helper.HardwareInfo;
 
@@ -62,9 +63,20 @@ public record GpuInfo
         return ComputeCapabilityValue < 7.5m;
     }
 
-    public bool IsWindowsRocmSupportedGpu()
+    public bool IsRocmSupportedGpu()
     {
-        return WindowsRocmSupport.IsSupportedGpu(this);
+        if (RocmSupport.IsSupportedGpu(this))
+        {
+            return true;
+        }
+
+        // The adapter-name table may not know a card the driver can name.
+        return IsAmd
+            && RocmArchDetector.Devices.Any(device =>
+                RocmSupport.IsSupportedArchitecture(device.GfxArch)
+                && !RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch)
+                && RocmSupport.BoardNamesMatch(device.BoardName, Name)
+            );
     }
 
     public bool IsAmd =>
@@ -88,7 +100,7 @@ public record GpuInfo
         {
             // RDNA4
             _ when Has("R9700") || Has("R9600") || Has("9070") => "gfx1201",
-            _ when Has("9060") => "gfx1200",
+            _ when Has("9060") || Has("9050") => "gfx1200",
 
             // RDNA3.5 APUs
             _ when Has("860M") => "gfx1152",
@@ -135,6 +147,10 @@ public record GpuInfo
 
             // RDNA1 Navi10 XT
             _ when Has("5600") || Has("5700") => "gfx1010",
+
+            // CDNA (PCI-E slot Instincts)
+            _ when Has("mi100") => "gfx908",
+            _ when Has("mi210") => "gfx90a",
 
             // Vega/GCN5 Dedicated GPUs
             _ when Has("rx vega") || Has("vega 64") || Has("vega 56") || Has("vega frontier") => "gfx900",

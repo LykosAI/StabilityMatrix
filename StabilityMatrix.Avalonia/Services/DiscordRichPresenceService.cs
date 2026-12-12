@@ -99,6 +99,7 @@ public class DiscordRichPresenceService : IDiscordRichPresenceService
                 Fizgig => "Fizgig",
                 FluxGym => "FluxGym",
                 Fooocus => "Fooocus",
+                Omnichar => "Omnichar Studio",
                 Reforge => "SD WebUI reForge",
                 Sdfx => "SDFX",
                 StableSwarm => "SwarmUI",

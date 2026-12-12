@@ -53,8 +53,7 @@ public class OneTrainer(
     public override PackageDifficulty InstallerSortOrder => PackageDifficulty.Nightmare;
     public override bool OfferInOneClickInstaller => false;
     public override bool ShouldIgnoreReleases => true;
-    public override IEnumerable<PackagePrerequisite> Prerequisites =>
-        base.Prerequisites.Concat([PackagePrerequisite.Tkinter]);
+
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
 
     public override TorchIndex GetRecommendedTorchVersion()

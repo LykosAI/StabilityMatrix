@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 - Fixed Inference stopping new generations right after an earlier generation failed, until Stability Matrix was restarted
 - Fixed the Civitai model browser's image viewer showing no prompt or generation settings for any image, with its info button greyed out
 - Fixed CFG scale loading wrong from an image's parameters (45 instead of 4.5) when the number format uses a decimal comma, as in German or French. Images saved with such a format now also store CFG scale in a form other programs can read
+- Fixed crashes when cancelling queued model downloads and when download tracking files were updated during cleanup ([#1814](https://github.com/LykosAI/StabilityMatrix/issues/1814))
 
 ## v2.17.0
 > Full technical notes for this release: [docs.lykos.ai/stability-matrix/release-notes/2.17.0](https://docs.lykos.ai/stability-matrix/release-notes/2.17.0)

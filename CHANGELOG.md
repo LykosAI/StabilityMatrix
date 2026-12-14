@@ -12,13 +12,9 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 - On Linux, the interface now uses the bundled Inter font instead of the distro's default sans font, for a consistent look across distros
 - (Internal) Updated to the .NET 10 runtime
 ### Fixed
-<<<<<<< HEAD
-=======
-- Updated **reForge** installation for the new ComfyUI backend. Updates keep the old Gradio 3 environment in `venv-gradio3`
-- Fixed **kohya_ss v26** failing to install on Linux with a missing `pkg_resources` error [#1817](https://github.com/LykosAI/StabilityMatrix/issues/1817)
->>>>>>> 01f1c8a0 (Merge pull request #1495 from ionite34/fix/reforge-backend)
 - Fixed a crash when opening Stability Matrix while it was already running after an update or a restart from Settings
 - Fixed Windows notifications failing or crashing on some systems. Stability Matrix now falls back to in-app notifications
+- Updated **reForge** installation for the new ComfyUI backend. Updates keep the old Gradio 3 environment in `venv-gradio3`
 - Fixed package launches failing silently on errors such as a duplicate entry in ComfyUI's `extra_model_paths.yaml`. The launch now shows a notification naming the file
 - Fixed generation progress not updating for ComfyUI nodes that report fractional progress
 - Fixed metadata scans failing on every run for models with an empty or damaged `.cm-info.json`. These now get fresh metadata, and an interrupted save can no longer leave the file damaged

@@ -30,6 +30,7 @@ Inference packages are used for generating images and video. They provide their 
 | **Stable Diffusion Web UI (DirectML)** | A fork of the AUTOMATIC1111 WebUI with DirectML support for running on Windows without CUDA. |
 | **FramePack** | An advanced next-frame-prediction neural network for progressively generating video content. |
 | **FramePack Studio** | A full-featured video generation application built on top of the FramePack architecture. |
+| **Omnichar Studio** | A node canvas where each frame keeps every take it has rendered, so earlier results are never overwritten. Runs Z-Image, Krea 2, FLUX.2, LTX and MiniMax H3 locally and includes a LoRA trainer. Models are shared through the standard folders. |
 | **Wan2GP** | A highly optimized Gradio UI for AI video creation using WAN-based models, with performance-focused features and workflows aimed at making modern and newer video-generation models more practical on lower-VRAM systems. |
 
 ## Training Packages

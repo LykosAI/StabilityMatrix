@@ -287,6 +287,14 @@ public class PackageFactory : IPackageFactory
                 pyInstallationManager,
                 pipWheelService
             ),
+            "Omnichar" => new Omnichar(
+                githubApiCache,
+                settingsManager,
+                downloadService,
+                prerequisiteHelper,
+                pyInstallationManager,
+                pipWheelService
+            ),
             "ai-toolkit" => new AiToolkit(
                 githubApiCache,
                 settingsManager,

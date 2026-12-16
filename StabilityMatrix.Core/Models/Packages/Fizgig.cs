@@ -4,9 +4,11 @@ using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.Cache;
 using StabilityMatrix.Core.Helper.HardwareInfo;
 using StabilityMatrix.Core.Models.Progress;
+using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
 using StabilityMatrix.Core.Python;
 using StabilityMatrix.Core.Services;
+using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Core.Models.Packages;
 
@@ -17,7 +19,8 @@ public partial class Fizgig(
     IDownloadService downloadService,
     IPrerequisiteHelper prerequisiteHelper,
     IPyInstallationManager pyInstallationManager,
-    IPipWheelService pipWheelService
+    IPipWheelService pipWheelService,
+    IRocmPackageHelper rocmPackageHelper
 )
     : BaseGitPackage(
         githubApi,
@@ -56,10 +59,26 @@ public partial class Fizgig(
     public override PackageType PackageType => PackageType.SdTraining;
     public override PackageDifficulty InstallerSortOrder => PackageDifficulty.Advanced;
     public override bool OfferInOneClickInstaller => false;
-    public override bool IsCompatible => HardwareHelper.HasNvidiaGpu();
-    public override IEnumerable<TorchIndex> AvailableTorchIndices => [TorchIndex.Cuda];
+    public override bool IsCompatible => HardwareHelper.HasNvidiaGpu() || HasRocmSupport();
+    public override IEnumerable<TorchIndex> AvailableTorchIndices => [TorchIndex.Cuda, TorchIndex.Rocm];
 
-    public override TorchIndex GetRecommendedTorchVersion() => TorchIndex.Cuda;
+    private bool HasRocmSupport() => rocmPackageHelper.GetCompatibility().IsCompatible;
+
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        FizgigRocmProfile.Default;
+
+    public override TorchIndex GetRecommendedTorchVersion()
+    {
+        var preferNvidia = SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
+        if (preferNvidia)
+        {
+            return TorchIndex.Cuda;
+        }
+
+        return HasRocmSupport() ? TorchIndex.Rocm : base.GetRecommendedTorchVersion();
+    }
 
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
 
@@ -106,6 +125,50 @@ public partial class Fizgig(
         // unless DISABLE_CUDA is set. Fizgig only uses its pure-PyTorch path, and its own
         // requirements.txt warns never to install that line without this.
         venvRunner.UpdateEnvironmentVariables(env => env.SetItem("DISABLE_CUDA", "1"));
+
+        var torchIndex = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
+
+        if (torchIndex == TorchIndex.Rocm)
+        {
+            if (!HasRocmSupport())
+            {
+                throw new InvalidOperationException(
+                    rocmPackageHelper.GetCompatibility().FailureReason
+                        ?? "This machine cannot use ROCm, so the ROCm torch build cannot be installed."
+                );
+            }
+
+            // Torch installs first so the filtered requirements below cannot resolve a CUDA build.
+            await TryInstallRocmTorchAsync(
+                    venvRunner,
+                    options,
+                    installedPackage,
+                    progress,
+                    onConsoleOutput,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            var rocmConfig = await rocmPackageHelper
+                .BuildRocmInstallConfigAsync(
+                    venvRunner,
+                    RequireRocmProfile(options.PythonOptions.PythonVersion ?? RecommendedPythonVersion),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            await StandardPipInstallProcessAsync(
+                    venvRunner,
+                    options,
+                    installedPackage,
+                    rocmConfig,
+                    onConsoleOutput,
+                    progress,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            return;
+        }
 
         // Mirrors upstream's uv_install_deps.py: torch goes in first from the CUDA index, then
         // the rest of requirements.txt without that index. The torch pins stay in the second
@@ -204,6 +267,24 @@ public partial class Fizgig(
         await SetupVenv(installLocation, pythonVersion: PyVersion.Parse(installedPackage.PythonVersion))
             .ConfigureAwait(false);
 
+        var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
+
+        if (rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
+        {
+            VenvRunner.UpdateEnvironmentVariables(env =>
+                env.SetItems(
+                    rocmPackageHelper.BuildLaunchEnvironment(
+                        RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+                    )
+                )
+            );
+        }
+
+        foreach (var line in GetLaunchNoticeLines(installedPackage))
+        {
+            onConsoleOutput?.Invoke(ProcessOutput.FromStdOutLine($"{line}{Environment.NewLine}"));
+        }
+
         // Fizgig opens the web UI in its own app window, so there is no local URL to wait for and
         // startup is complete as soon as the process is up.
         VenvRunner.RunDetached(
@@ -211,5 +292,17 @@ public partial class Fizgig(
             onConsoleOutput,
             OnExit
         );
+    }
+
+    private IReadOnlyList<string> GetLaunchNoticeLines(InstalledPackage installedPackage)
+    {
+        var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
+
+        if (!rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
+        {
+            return [];
+        }
+
+        return [.. rocmPackageHelper.GetLaunchNoticeLines(selectedTorchIndex)];
     }
 }

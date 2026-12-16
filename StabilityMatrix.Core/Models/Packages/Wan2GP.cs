@@ -71,8 +71,7 @@ public class Wan2GP(
     protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
         Wan2GpRocmProfile.Default;
 
-    public override bool IsCompatible =>
-        HardwareHelper.HasNvidiaGpu() || (Compat.IsWindows ? HasRocmSupport() : HardwareHelper.HasAmdGpu());
+    public override bool IsCompatible => HardwareHelper.HasNvidiaGpu() || HasRocmSupport();
 
     public override string MainBranch => "main";
     public override bool ShouldIgnoreReleases => true;
@@ -81,14 +80,15 @@ public class Wan2GP(
         new() { [SharedOutputType.Img2Vid] = ["outputs"] };
 
     // Wan2GP's installer keeps Python 3.10 (torch 2.7.1) only for GTX 10XX, which CUDA 13 dropped.
+    // Its AMD profile uses Python 3.12, matching upstream's ROCm setup.
     public override PyVersion RecommendedPythonVersion =>
-        IsLegacyNvidia
-            ? Python.PyInstallationManager.Python_3_10_17
-            : Python.PyInstallationManager.Python_3_11_13;
+        IsLegacyNvidia ? Python.PyInstallationManager.Python_3_10_17
+        : IsAmdRocm ? Python.PyInstallationManager.Python_3_12_10
+        : Python.PyInstallationManager.Python_3_11_13;
 
     public override string Disclaimer =>
-        IsAmdRocm && Compat.IsWindows
-            ? "Windows AMD ROCm support is experimental. Please report any issues to Stability Matrix first so it can be determined whether the issue is package-specific.\nBecause this setup may not be officially supported by package developers, only contact upstream support for issues clearly caused by the package itself."
+        IsAmdRocm
+            ? "AMD ROCm support is experimental. Please report any issues to Stability Matrix first so it can be determined whether the issue is package-specific.\nBecause this setup may not be officially supported by package developers, only contact upstream support for issues clearly caused by the package itself."
             : string.Empty;
 
     /// <summary>
@@ -236,23 +236,15 @@ public class Wan2GP(
 
     public override TorchIndex GetRecommendedTorchVersion()
     {
-        // Check for AMD ROCm support (Windows or Linux)
-        var preferRocm =
-            (Compat.IsWindows && HasRocmSupport())
-            || (
-                Compat.IsLinux
-                && (SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.PreferRocm())
-            );
-
-        if (preferRocm)
-        {
-            return TorchIndex.Rocm;
-        }
-
-        // NVIDIA CUDA
-        if (SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu())
+        var preferNvidia = SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
+        if (preferNvidia)
         {
             return TorchIndex.Cuda;
+        }
+
+        if (HasRocmSupport())
+        {
+            return TorchIndex.Rocm;
         }
 
         return base.GetRecommendedTorchVersion();
@@ -494,60 +486,34 @@ public class Wan2GP(
         CancellationToken cancellationToken
     )
     {
-        if (Compat.IsWindows)
-        {
-            // Torch installs first so the requirements below cannot resolve a CUDA build from PyPI.
-            await TryInstallRocmTorchAsync(
-                    venvRunner,
-                    options,
-                    installedPackage,
-                    progress,
-                    onConsoleOutput,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+        // Torch installs first so the requirements below cannot resolve a CUDA build from PyPI.
+        await TryInstallRocmTorchAsync(
+                venvRunner,
+                options,
+                installedPackage,
+                progress,
+                onConsoleOutput,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
 
-            var rocmProfile = RequireRocmProfile(
-                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
-            );
+        var config = await BuildRocmInstallConfigAsync(
+                venvRunner,
+                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
 
-            var config = await rocmPackageHelper
-                .BuildRocmInstallConfigAsync(venvRunner, rocmProfile, cancellationToken)
-                .ConfigureAwait(false);
-
-            await StandardPipInstallProcessAsync(
-                    venvRunner,
-                    options,
-                    installedPackage,
-                    config,
-                    onConsoleOutput,
-                    progress,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-
-            return;
-        }
-
-        progress?.Report(new ProgressReport(-1f, "Upgrading pip...", isIndeterminate: true));
-        await venvRunner.PipInstall("--upgrade pip wheel", onConsoleOutput).ConfigureAwait(false);
-
-        progress?.Report(new ProgressReport(-1f, "Installing requirements...", isIndeterminate: true));
-        await venvRunner.PipInstall("-r requirements.txt", onConsoleOutput).ConfigureAwait(false);
-
-        progress?.Report(new ProgressReport(-1f, "Installing PyTorch ROCm...", isIndeterminate: true));
-        var torchArgs = new PipInstallArgs()
-            .WithTorch()
-            .WithTorchVision()
-            .WithTorchAudio()
-            .WithTorchExtraIndex("rocm7.2")
-            .AddArg("--force-reinstall")
-            .AddArg("--no-deps");
-
-        await venvRunner.PipInstall(torchArgs, onConsoleOutput).ConfigureAwait(false);
-
-        // Install additional packages
-        await venvRunner.PipInstall("hf-xet setuptools numpy==1.26.4", onConsoleOutput).ConfigureAwait(false);
+        await StandardPipInstallProcessAsync(
+                venvRunner,
+                options,
+                installedPackage,
+                config,
+                onConsoleOutput,
+                progress,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     public override async Task RunPackage(
@@ -568,7 +534,7 @@ public class Wan2GP(
 
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
 
-        if (Compat.IsWindows && selectedTorchIndex == TorchIndex.Rocm && HasRocmSupport())
+        if (rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
         {
             var rocmEnvironment = rocmPackageHelper.BuildLaunchEnvironment(
                 RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))

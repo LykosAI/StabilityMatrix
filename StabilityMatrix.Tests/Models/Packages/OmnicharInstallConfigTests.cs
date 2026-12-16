@@ -103,7 +103,7 @@ public class OmnicharInstallConfigTests
     [TestMethod]
     public void SharedFolders_LinkEachTypeStraightOntoAnOmnicharCategory()
     {
-        var omnichar = new Omnichar(null!, null!, null!, null!, null!, null!);
+        var omnichar = new Omnichar(null!, null!, null!, null!, null!, null!, null!);
 
         foreach (var (type, paths) in omnichar.SharedFolders!)
         {

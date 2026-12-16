@@ -246,11 +246,11 @@ public partial class Omnichar(
                 )
                 .ConfigureAwait(false);
 
-            var rocmProfile = RequireRocmProfile(
-                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
-            );
-            var rocmConfig = await rocmPackageHelper
-                .BuildRocmInstallConfigAsync(venvRunner, rocmProfile, cancellationToken)
+            var rocmConfig = await BuildRocmInstallConfigAsync(
+                    venvRunner,
+                    options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
             rocmConfig = rocmConfig with
             {

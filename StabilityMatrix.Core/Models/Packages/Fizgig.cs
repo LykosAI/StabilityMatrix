@@ -149,10 +149,9 @@ public partial class Fizgig(
                 )
                 .ConfigureAwait(false);
 
-            var rocmConfig = await rocmPackageHelper
-                .BuildRocmInstallConfigAsync(
+            var rocmConfig = await BuildRocmInstallConfigAsync(
                     venvRunner,
-                    RequireRocmProfile(options.PythonOptions.PythonVersion ?? RecommendedPythonVersion),
+                    options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
                     cancellationToken
                 )
                 .ConfigureAwait(false);

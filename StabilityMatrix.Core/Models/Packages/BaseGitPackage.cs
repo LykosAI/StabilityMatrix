@@ -1010,6 +1010,22 @@ public abstract class BaseGitPackage : BasePackage
         ?? throw new InvalidOperationException($"{DisplayName} does not declare a ROCm profile.");
 
     /// <summary>
+    /// Builds the constrained install config for the package's declared ROCm profile.
+    /// </summary>
+    protected Task<PipInstallConfig> BuildRocmInstallConfigAsync(
+        IPyVenvRunner venvRunner,
+        PyVersion pythonVersion,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var profile = RequireRocmProfile(pythonVersion);
+        var helper = RocmPackageHelper
+            ?? throw new InvalidOperationException($"{DisplayName} does not declare a ROCm helper.");
+
+        return helper.BuildRocmInstallConfigAsync(venvRunner, profile, cancellationToken);
+    }
+
+    /// <summary>
     /// Installs ROCm torch through the helper when the selected index is ROCm and the package declares a
     /// profile for it. Returns false for any other index, or when no profile is declared, so the caller can
     /// fall back to the standard torch step.

@@ -535,10 +535,6 @@ public class ComfyUI(
 
         if (torchIndex == TorchIndex.Rocm && HasRocmSupport())
         {
-            var rocmProfile = RequireRocmProfile(
-                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
-            );
-
             // Torch installs first so the requirements below cannot resolve a CUDA build from PyPI.
             await TryInstallRocmTorchAsync(
                     venvRunner,
@@ -550,8 +546,11 @@ public class ComfyUI(
                 )
                 .ConfigureAwait(false);
 
-            var config = await rocmPackageHelper
-                .BuildRocmInstallConfigAsync(venvRunner, rocmProfile, cancellationToken)
+            var config = await BuildRocmInstallConfigAsync(
+                    venvRunner,
+                    options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
 
             await StandardPipInstallProcessAsync(

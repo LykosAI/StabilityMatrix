@@ -95,10 +95,6 @@ public class OneTrainer(
 
         if (isRocmInstall)
         {
-            var rocmProfile = RequireRocmProfile(
-                options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
-            );
-
             await TryInstallRocmTorchAsync(
                     venvRunner,
                     options,
@@ -109,8 +105,11 @@ public class OneTrainer(
                 )
                 .ConfigureAwait(false);
 
-            var config = await rocmPackageHelper
-                .BuildRocmInstallConfigAsync(venvRunner, rocmProfile, cancellationToken)
+            var config = await BuildRocmInstallConfigAsync(
+                    venvRunner,
+                    options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
 
             progress?.Report(new ProgressReport(-1f, "Installing requirements", isIndeterminate: true));

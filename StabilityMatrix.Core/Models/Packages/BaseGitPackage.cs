@@ -951,7 +951,7 @@ public abstract class BaseGitPackage : BasePackage
         string torchaudioVersion = "",
         string xformersVersion = "",
         string cudaIndex = "cu130",
-        string rocmIndex = "rocm6.4",
+        string rocmIndex = "rocm7.14",
         string xpuIndex = "xpu"
     )
     {

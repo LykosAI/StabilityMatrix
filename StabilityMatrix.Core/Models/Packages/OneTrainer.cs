@@ -92,6 +92,7 @@ public class OneTrainer(
         // ROCm installs stay with the helper, which installs the per-architecture torch trio.
         var isRocmInstall =
             torchVersion == TorchIndex.Rocm && rocmPackageHelper.GetCompatibility().IsCompatible;
+        PipInstallConfig? rocmConfig = null;
 
         if (isRocmInstall)
         {
@@ -105,7 +106,7 @@ public class OneTrainer(
                 )
                 .ConfigureAwait(false);
 
-            var config = await BuildRocmInstallConfigAsync(
+            rocmConfig = await BuildRocmInstallConfigAsync(
                     venvRunner,
                     options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
                     cancellationToken
@@ -119,7 +120,7 @@ public class OneTrainer(
                     venvRunner,
                     options,
                     installedPackage,
-                    config with
+                    rocmConfig with
                     {
                         RequirementsFilePaths = ["requirements-default.txt"],
                     },
@@ -145,7 +146,10 @@ public class OneTrainer(
 
         // Shared requirements-global.txt (both paths)
         var requirementsGlobal = new FilePath(installLocation, "requirements-global.txt");
-        var pipArgs = new PipInstallArgs().WithParsedFromRequirementsTxt(
+        var pipArgs = rocmConfig is null
+            ? new PipInstallArgs()
+            : new PipInstallArgs([.. rocmConfig.ExtraPipArgs]);
+        pipArgs = pipArgs.WithParsedFromRequirementsTxt(
             (await requirementsGlobal.ReadAllTextAsync(cancellationToken).ConfigureAwait(false)).Replace(
                 "-e ",
                 ""

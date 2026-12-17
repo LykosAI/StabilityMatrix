@@ -116,7 +116,9 @@ public class InvokeAI(
     protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
 
     protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
-        InvokeAiRocmProfile.CreateInstallProfile(pythonVersion);
+        InvokeAiRocmProfile.Default;
+
+    private bool HasRocmSupport() => rocmPackageHelper.GetCompatibility().IsCompatible;
 
     public override TorchIndex GetRecommendedTorchVersion()
     {
@@ -125,9 +127,16 @@ public class InvokeAI(
             return TorchIndex.Mps;
         }
 
-        if (Compat.IsWindows && rocmPackageHelper.GetCompatibility().IsCompatible)
+        var preferNvidia = SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
+        if (AvailableTorchIndices.Contains(TorchIndex.Cuda) && preferNvidia)
         {
-            return TorchIndex.Rocm;
+            return TorchIndex.Cuda;
+        }
+
+        var preferAmd = SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.HasAmdGpu();
+        if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && preferAmd)
+        {
+            return HasRocmSupport() ? TorchIndex.Rocm : TorchIndex.Cpu;
         }
 
         return base.GetRecommendedTorchVersion();
@@ -237,62 +246,20 @@ public class InvokeAI(
         progress?.Report(new ProgressReport(-1f, "Installing Package", isIndeterminate: true));
 
         var torchVersion = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
-        var isSupportedRocmInstall =
-            Compat.IsWindows
-            && torchVersion == TorchIndex.Rocm
-            && rocmPackageHelper.GetCompatibility().IsCompatible;
+        var isRocmInstall = torchVersion == TorchIndex.Rocm;
         var isLegacyNvidiaGpu = SettingsManager.Settings.PreferredGpu?.IsLegacyNvidiaGpu()
             ?? HardwareHelper.HasLegacyNvidiaGpu();
-        var fallbackIndex = torchVersion switch
+
+        if (isRocmInstall)
         {
-            TorchIndex.Cpu when Compat.IsLinux => "https://download.pytorch.org/whl/cpu",
-            TorchIndex.Cuda when isLegacyNvidiaGpu => "https://download.pytorch.org/whl/cu126",
-            TorchIndex.Cuda => "https://download.pytorch.org/whl/cu128",
-            TorchIndex.Rocm when Compat.IsLinux => "https://download.pytorch.org/whl/rocm7.2",
-            _ => string.Empty,
-        };
+            if (!HasRocmSupport())
+            {
+                throw new InvalidOperationException(
+                    rocmPackageHelper.GetCompatibility().FailureReason
+                        ?? "This machine cannot use ROCm, so the ROCm torch build cannot be installed."
+                );
+            }
 
-        var invokeInstallArgs = new PipInstallArgs($"invokeai=={options.VersionOptions.VersionTag}");
-
-        var contentStream = await DownloadService
-            .GetContentAsync(
-                $"https://raw.githubusercontent.com/invoke-ai/InvokeAI/refs/tags/{options.VersionOptions.VersionTag}/pins.json",
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-
-        // read to json, just deserialize as JObject or whtaever it is in System.Text>json
-        using var reader = new StreamReader(contentStream);
-        var json = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
-        var pins = JsonNode.Parse(json);
-        var platform =
-            Compat.IsWindows ? "win32"
-            : Compat.IsMacOS ? "darwin"
-            : "linux";
-        var index = pins?["torchIndexUrl"]?[platform]?[
-            torchVersion.ToString().ToLowerInvariant()
-        ]?.GetValue<string>();
-
-        if (isSupportedRocmInstall)
-        {
-            index = null;
-        }
-
-        if (!string.IsNullOrWhiteSpace(index) && !isLegacyNvidiaGpu)
-        {
-            invokeInstallArgs = invokeInstallArgs.AddArg("--index").AddArg(index);
-        }
-        else if (!string.IsNullOrWhiteSpace(fallbackIndex))
-        {
-            invokeInstallArgs = invokeInstallArgs.AddArg("--index").AddArg(fallbackIndex);
-        }
-
-        invokeInstallArgs = invokeInstallArgs.AddArg("--force-reinstall");
-
-        await venvRunner.PipInstall(invokeInstallArgs, onConsoleOutput).ConfigureAwait(false);
-
-        if (isSupportedRocmInstall)
-        {
             await TryInstallRocmTorchAsync(
                     venvRunner,
                     options,
@@ -302,6 +269,73 @@ public class InvokeAI(
                     cancellationToken
                 )
                 .ConfigureAwait(false);
+
+            var rocmConfig = await BuildRocmInstallConfigAsync(
+                    venvRunner,
+                    options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            rocmConfig = rocmConfig with
+            {
+                ExtraPipArgs = [.. rocmConfig.ExtraPipArgs, $"invokeai=={options.VersionOptions.VersionTag}"],
+            };
+
+            await StandardPipInstallProcessAsync(
+                    venvRunner,
+                    options,
+                    installedPackage,
+                    rocmConfig,
+                    onConsoleOutput,
+                    progress,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            var fallbackIndex = torchVersion switch
+            {
+                TorchIndex.Cpu when Compat.IsLinux => "https://download.pytorch.org/whl/cpu",
+                TorchIndex.Cuda when isLegacyNvidiaGpu => "https://download.pytorch.org/whl/cu126",
+                TorchIndex.Cuda => "https://download.pytorch.org/whl/cu128",
+                _ => string.Empty,
+            };
+
+            var invokeInstallArgs = new PipInstallArgs($"invokeai=={options.VersionOptions.VersionTag}");
+
+            var contentStream = await DownloadService
+                .GetContentAsync(
+                    $"https://raw.githubusercontent.com/invoke-ai/InvokeAI/refs/tags/{options.VersionOptions.VersionTag}/pins.json",
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            // read to json, just deserialize as JObject or whtaever it is in System.Text>json
+            using var reader = new StreamReader(contentStream);
+            var json = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            var pins = JsonNode.Parse(json);
+            var platform =
+                Compat.IsWindows ? "win32"
+                : Compat.IsMacOS ? "darwin"
+                : "linux";
+            var index = pins?["torchIndexUrl"]?[platform]?[
+                torchVersion.ToString().ToLowerInvariant()
+            ]?.GetValue<string>();
+
+            if (!string.IsNullOrWhiteSpace(index) && !isLegacyNvidiaGpu)
+            {
+                invokeInstallArgs = invokeInstallArgs.AddArg("--index").AddArg(index);
+            }
+            else if (!string.IsNullOrWhiteSpace(fallbackIndex))
+            {
+                invokeInstallArgs = invokeInstallArgs.AddArg("--index").AddArg(fallbackIndex);
+            }
+
+            invokeInstallArgs = invokeInstallArgs.AddArg("--force-reinstall");
+
+            await venvRunner.PipInstall(invokeInstallArgs, onConsoleOutput).ConfigureAwait(false);
         }
 
         progress?.Report(new ProgressReport(1f, "Done!", isIndeterminate: false));
@@ -658,8 +692,7 @@ public class InvokeAI(
         env = GetEnvVars(env, installPath);
 
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
-        // Gated to Windows until this package installs through the helper on Linux as well.
-        if (!Compat.IsWindows || !rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
+        if (!rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
         {
             return env;
         }
@@ -674,6 +707,12 @@ public class InvokeAI(
     private IReadOnlyList<string> GetLaunchNoticeLines(InstalledPackage installedPackage)
     {
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
-        return rocmPackageHelper.GetLaunchNoticeLines(selectedTorchIndex);
+
+        if (!rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
+        {
+            return [];
+        }
+
+        return [.. rocmPackageHelper.GetLaunchNoticeLines(selectedTorchIndex)];
     }
 }

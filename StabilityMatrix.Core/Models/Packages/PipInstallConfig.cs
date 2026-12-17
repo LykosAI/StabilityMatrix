@@ -21,4 +21,15 @@ public record PipInstallConfig
     public bool ForceReinstallTorch { get; init; } = true;
     public bool UpgradePackages { get; init; } = false;
     public bool SkipTorchInstall { get; init; } = false;
+    public IEnumerable<PipInstallStep> PostInstallSteps { get; init; } = [];
+}
+
+/// <summary>
+/// One optional pip command run after the package requirements, with its own process environment.
+/// </summary>
+public record PipInstallStep
+{
+    public required string Name { get; init; }
+    public required IReadOnlyList<string> Arguments { get; init; }
+    public IReadOnlyDictionary<string, string>? Environment { get; init; }
 }

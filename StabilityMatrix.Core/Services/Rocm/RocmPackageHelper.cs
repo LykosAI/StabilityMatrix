@@ -392,6 +392,7 @@ public class RocmPackageHelper : IRocmPackageHelper
                 indexUrl,
                 target.DeviceExtra,
                 usesNightlyIndex,
+                profile.TorchPin,
                 onConsoleOutput,
                 cancellationToken
             )
@@ -472,14 +473,15 @@ public class RocmPackageHelper : IRocmPackageHelper
     internal static PipInstallArgs BuildRocmTorchArgs(
         string indexUrl,
         string torchSpecifier,
-        string torchvisionSpecifier
+        string torchvisionSpecifier,
+        string torchaudioSpecifier = "torchaudio"
     )
     {
         return new PipInstallArgs()
             .AddKeyedArgs("--index-url", ["--index-url", indexUrl])
             .AddArg(new Argument(key: "torch", value: torchSpecifier))
             .AddArg(new Argument(key: "torchvision", value: torchvisionSpecifier))
-            .AddArg("torchaudio");
+            .AddArg(new Argument(key: "torchaudio", value: torchaudioSpecifier));
     }
 
     /// <summary>
@@ -834,19 +836,21 @@ public class RocmPackageHelper : IRocmPackageHelper
     private readonly record struct TorchInstallCandidate(
         string TorchSpecifier,
         string TorchvisionSpecifier,
+        string TorchaudioSpecifier,
         bool AllowPrerelease
     );
 
     /// <summary>
     /// Builds the torch candidates, newest first, each pinned to a torchvision on the same ROCm runtime. A
     /// final unpinned candidate covers a runtime whose torch ships before its torchvision, and an index that
-    /// will not answer the listing.
+    /// will not answer the listing. A profile pin replaces that search with the exact upstream trio.
     /// </summary>
     private async Task<IReadOnlyList<TorchInstallCandidate>> ResolveTorchInstallCandidatesAsync(
         IPyVenvRunner venvRunner,
         string indexUrl,
         string? deviceExtra,
         bool usesNightlyIndex,
+        RocmTorchPin? torchPin,
         Action<ProcessOutput>? onConsoleOutput,
         CancellationToken cancellationToken
     )
@@ -855,80 +859,106 @@ public class RocmPackageHelper : IRocmPackageHelper
         var torchvisionSpecifierBase = BuildTorchSpecifier("torchvision", deviceExtra);
         var candidates = new List<TorchInstallCandidate>(TorchPinCount + 1);
 
-        try
+        if (torchPin is { } pin)
         {
-            // torch: finals only on the stable channel, pre/dev builds on the nightly channel.
-            var torchIndex = await venvRunner
-                .PipIndex("torch", indexUrl, includePrerelease: usesNightlyIndex)
-                .ConfigureAwait(false);
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // Nightly can pair on an alpha, so its listing has to include pre-releases.
-            var torchvisionIndex = await venvRunner
-                .PipIndex("torchvision", indexUrl, includePrerelease: usesNightlyIndex)
-                .ConfigureAwait(false);
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var torchVersions = (torchIndex?.AvailableVersions ?? [])
-                .Where(version => !string.IsNullOrWhiteSpace(version))
-                .Where(version => usesNightlyIndex || !RocmTorchVersionResolver.IsDevelopmentRelease(version))
-                .Take(TorchPinCount);
-
-            // One candidate per torch release: the same minor is published for several runtimes, and a pair
-            // is only counted once one of them has a torchvision.
-            var pairedReleases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var torchVersion in torchVersions)
+            candidates.Add(
+                new TorchInstallCandidate(
+                    $"{torchSpecifierBase}=={pin.Torch}",
+                    $"{torchvisionSpecifierBase}=={pin.Torchvision}",
+                    string.IsNullOrWhiteSpace(pin.Torchaudio)
+                        ? "torchaudio"
+                        : $"torchaudio=={pin.Torchaudio}",
+                    AllowPrerelease: usesNightlyIndex
+                )
+            );
+        }
+        else
+        {
+            try
             {
-                var pair = RocmTorchVersionResolver.SelectPairForTorch(
-                    torchVersion,
-                    torchvisionIndex?.AvailableVersions,
-                    allowPrerelease: usesNightlyIndex
-                );
+                // torch: finals only on the stable channel, pre/dev builds on the nightly channel.
+                var torchIndex = await venvRunner
+                    .PipIndex("torch", indexUrl, includePrerelease: usesNightlyIndex)
+                    .ConfigureAwait(false);
 
-                if (pair is not { } selected)
+                cancellationToken.ThrowIfCancellationRequested();
+
+                // Nightly can pair on an alpha, so its listing has to include pre-releases.
+                var torchvisionIndex = await venvRunner
+                    .PipIndex("torchvision", indexUrl, includePrerelease: usesNightlyIndex)
+                    .ConfigureAwait(false);
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var torchVersions = (torchIndex?.AvailableVersions ?? [])
+                    .Where(version => !string.IsNullOrWhiteSpace(version))
+                    .Where(version =>
+                        usesNightlyIndex || !RocmTorchVersionResolver.IsDevelopmentRelease(version)
+                    )
+                    .Take(TorchPinCount);
+
+                // One candidate per torch release: the same minor is published for several runtimes, and a pair
+                // is only counted once one of them has a torchvision.
+                var pairedReleases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var torchVersion in torchVersions)
                 {
-                    var runtime = RocmTorchVersionResolver.TryGetRocmRuntimeLabel(torchVersion) ?? "unknown";
+                    var pair = RocmTorchVersionResolver.SelectPairForTorch(
+                        torchVersion,
+                        torchvisionIndex?.AvailableVersions,
+                        allowPrerelease: usesNightlyIndex
+                    );
 
-                    onConsoleOutput?.Invoke(
-                        ProcessOutput.FromStdErrLine(
-                            $"ROCm: no torchvision build on runtime {runtime} accepts torch {torchVersion}; trying an older torch."
+                    if (pair is not { } selected)
+                    {
+                        var runtime = RocmTorchVersionResolver.TryGetRocmRuntimeLabel(torchVersion)
+                            ?? "unknown";
+
+                        onConsoleOutput?.Invoke(
+                            ProcessOutput.FromStdErrLine(
+                                $"ROCm: no torchvision build on runtime {runtime} accepts torch {torchVersion}; trying an older torch."
+                            )
+                        );
+                        continue;
+                    }
+
+                    if (!pairedReleases.Add(RocmTorchVersionResolver.StripLocalVersion(torchVersion)))
+                    {
+                        continue;
+                    }
+
+                    candidates.Add(
+                        new TorchInstallCandidate(
+                            $"{torchSpecifierBase}=={selected.Torch}",
+                            $"{torchvisionSpecifierBase}=={selected.Torchvision}",
+                            "torchaudio",
+                            AllowPrerelease: usesNightlyIndex
                         )
                     );
-                    continue;
                 }
-
-                if (!pairedReleases.Add(RocmTorchVersionResolver.StripLocalVersion(torchVersion)))
-                {
-                    continue;
-                }
-
-                candidates.Add(
-                    new TorchInstallCandidate(
-                        $"{torchSpecifierBase}=={selected.Torch}",
-                        $"{torchvisionSpecifierBase}=={selected.Torchvision}",
-                        AllowPrerelease: usesNightlyIndex
-                    )
-                );
             }
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            Logger.Warn(exception, "Failed to list ROCm torch versions from the ROCm index.");
-        }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                Logger.Warn(exception, "Failed to list ROCm torch versions from the ROCm index.");
+            }
 
-        candidates.Add(
-            new TorchInstallCandidate(torchSpecifierBase, torchvisionSpecifierBase, usesNightlyIndex)
-        );
+            candidates.Add(
+                new TorchInstallCandidate(
+                    torchSpecifierBase,
+                    torchvisionSpecifierBase,
+                    "torchaudio",
+                    usesNightlyIndex
+                )
+            );
+        }
 
         foreach (var candidate in candidates)
         {
             Logger.Info(
-                "ROCm torch install candidate: {Torch} with {Torchvision} (allow prerelease: {AllowPrerelease})",
+                "ROCm torch install candidate: {Torch} with {Torchvision} and {Torchaudio} (allow prerelease: {AllowPrerelease})",
                 candidate.TorchSpecifier,
                 candidate.TorchvisionSpecifier,
+                candidate.TorchaudioSpecifier,
                 candidate.AllowPrerelease
             );
         }
@@ -957,7 +987,12 @@ public class RocmPackageHelper : IRocmPackageHelper
             cancellationToken.ThrowIfCancellationRequested();
 
             var torchArgs = ApplyRocmTorchInstallOptions(
-                BuildRocmTorchArgs(indexUrl, candidate.TorchSpecifier, candidate.TorchvisionSpecifier),
+                BuildRocmTorchArgs(
+                    indexUrl,
+                    candidate.TorchSpecifier,
+                    candidate.TorchvisionSpecifier,
+                    candidate.TorchaudioSpecifier
+                ),
                 installConfig,
                 installedPackage.PipOverrides
             );

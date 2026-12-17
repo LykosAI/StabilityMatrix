@@ -1213,6 +1213,60 @@ public abstract class BaseGitPackage : BasePackage
 
             await venvRunner.PipInstall(postInstallPipArgs, onConsoleOutput).ConfigureAwait(false);
         }
+
+        await RunPipInstallStepsAsync(
+                venvRunner,
+                config.PostInstallSteps,
+                progress,
+                onConsoleOutput,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs post-install pip steps, isolating each step's process environment.
+    /// </summary>
+    private async Task RunPipInstallStepsAsync(
+        IPyVenvRunner venvRunner,
+        IEnumerable<PipInstallStep> steps,
+        IProgress<ProgressReport>? progress = null,
+        Action<ProcessOutput>? onConsoleOutput = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        foreach (var step in steps)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            progress?.Report(new ProgressReport(-1f, $"Installing {step.Name}...", isIndeterminate: true));
+
+            var previousEnvironment = venvRunner.EnvironmentVariables;
+            try
+            {
+                if (step.Environment is { Count: > 0 } environment)
+                {
+                    venvRunner.EnvironmentVariables = previousEnvironment.SetItems(environment);
+                }
+
+                await venvRunner
+                    .PipInstall(new PipInstallArgs([.. step.Arguments]), onConsoleOutput)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                Logger.Warn(exception, "Optional install step {Step} failed.", step.Name);
+                onConsoleOutput?.Invoke(
+                    ProcessOutput.FromStdErrLine(
+                        $"Warning: {step.Name} installation failed; continuing: {exception.Message}"
+                    )
+                );
+            }
+            finally
+            {
+                venvRunner.EnvironmentVariables = previousEnvironment;
+            }
+        }
     }
 
     /// <inheritdoc />

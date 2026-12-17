@@ -69,7 +69,7 @@ public class Wan2GP(
     protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
 
     protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
-        Wan2GpRocmProfile.Default;
+        Wan2GpRocmProfile.CreateProfile(pythonVersion, rocmPackageHelper.GetCompatibility().ResolvedGfxArch);
 
     public override bool IsCompatible => HardwareHelper.HasNvidiaGpu() || HasRocmSupport();
 

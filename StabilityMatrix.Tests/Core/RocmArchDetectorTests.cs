@@ -16,8 +16,8 @@ public class RocmArchDetectorTests
     }
 
     [DataTestMethod]
-    [DataRow("AMD Radeon AI PRO R9700")]
-    [DataRow("Navi 31 [Radeon RX 7900 XTX]")]
+    [DataRow("AMD Test Adapter A")]
+    [DataRow("OEM Test Board [AMD Test Adapter A]")]
     [DataRow("gfx")]
     [DataRow("gfx12zz")]
     [DataRow("gfx12011")]

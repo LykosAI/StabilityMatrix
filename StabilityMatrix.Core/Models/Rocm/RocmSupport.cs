@@ -128,6 +128,55 @@ public static partial class RocmSupport
     [GeneratedRegex(@"^gfx[0-9a-f]{3,4}$")]
     private static partial Regex GfxArchPattern();
 
+    [GeneratedRegex(
+        @"^(?:([0-9a-fA-F]{4}):)?([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-7])$",
+        RegexOptions.Compiled
+    )]
+    private static partial Regex PciAddressPattern();
+
+    /// <summary>Normalises a PCI slot to the canonical <c>dddd:bb:dd.f</c> form.</summary>
+    public static string? TryGetCanonicalPciAddress(string? pciAddress)
+    {
+        if (string.IsNullOrWhiteSpace(pciAddress))
+        {
+            return null;
+        }
+
+        var match = PciAddressPattern().Match(pciAddress.Trim());
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var domain = match.Groups[1].Success ? match.Groups[1].Value : "0000";
+        return $"{domain.ToLowerInvariant()}:{match.Groups[2].Value.ToLowerInvariant()}:{match.Groups[3].Value.ToLowerInvariant()}.{match.Groups[4].Value}";
+    }
+
+    /// <summary>Formats a KFD <c>location_id</c> and PCI domain as a canonical PCI address.</summary>
+    internal static string? FormatPciAddress(int locationId, int domain)
+    {
+        if (locationId < 0 || domain is < 0 or > 0xffff)
+        {
+            return null;
+        }
+
+        var bus = (locationId >> 8) & 0xff;
+        var device = (locationId >> 3) & 0x1f;
+        var function = locationId & 0x7;
+        return $"{domain:x4}:{bus:x2}:{device:x2}.{function:x}";
+    }
+
+    public static bool PciAddressesMatch(string? left, string? right)
+    {
+        var normalizedLeft = TryGetCanonicalPciAddress(left);
+        return normalizedLeft is not null
+            && string.Equals(
+                normalizedLeft,
+                TryGetCanonicalPciAddress(right),
+                StringComparison.OrdinalIgnoreCase
+            );
+    }
+
     private static int? TryParseGfxValue(string canonicalArch)
     {
         return int.TryParse(
@@ -156,9 +205,9 @@ public static partial class RocmSupport
     }
 
     /// <summary>
-    /// Compares a driver board name with an adapter name: normalised containment in either direction, so a
-    /// board pairs with itself and nothing else. Vendor words alone never pair two boards, and lspci's extra
-    /// tokens simply fail to pair, which leaves the caller to fall back to position.
+    /// Compares a driver board name with an adapter name by normalised alphanumeric containment in either
+    /// direction. This is a loose pairing: a vendor word or a partial name can match more than one adapter,
+    /// so callers treat multiple matches as ambiguous rather than assuming a unique board.
     /// </summary>
     public static bool BoardNamesMatch(string? boardName, string? adapterName)
     {

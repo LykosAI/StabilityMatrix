@@ -44,7 +44,7 @@ public class RocmPackageHelperTests
     [DataRow("gfx", null)]
     [DataRow("gfx12zz", null)]
     [DataRow("gfx12011", null)]
-    [DataRow("AMD Radeon RX 7900 XTX", null)]
+    [DataRow("AMD Test Adapter A", null)]
     [DataRow(null, null)]
     public void RocmSupport_TryGetCanonicalArchitecture_AcceptsAnyWellFormedTarget(
         string? gfxArch,
@@ -281,7 +281,8 @@ public class RocmPackageHelperTests
     [TestMethod]
     public void RocmArchDetector_TryParseNode_ParsesGpuNodes()
     {
-        const string gpuNode = "simd_count 192\ngfx_target_version 110000\ndevice_id 29772\n";
+        const string gpuNode =
+            "simd_count 192\ngfx_target_version 110000\nlocation_id 4608\ndomain 0\ndevice_id 29772\n";
 
         var device = RocmArchDetector.TryParseNode(gpuNode, 1);
 
@@ -289,71 +290,54 @@ public class RocmPackageHelperTests
         Assert.AreEqual("gfx1100", device.GfxArch);
         Assert.AreEqual(1, device.DeviceIndex);
         Assert.AreEqual(192, device.ComputeUnits);
+        Assert.AreEqual("0000:12:00.0", device.PciAddress);
     }
 
     [TestMethod]
-    public void RocmArchDetector_SelectPreferred_PrefersTheDiscreteDevice()
+    public void RocmArchDetector_TryParseNode_DefaultsTheDomainWhenAbsent()
     {
-        // An APU is a couple of SIMD units; the discrete card is two orders of magnitude more. Node order
-        // carries no information about which is which, so both orders have to resolve the same way.
-        var apuFirst = new[]
-        {
-            new RocmDetectedDevice
-            {
-                GfxArch = "gfx1036",
-                DeviceIndex = 0,
-                ComputeUnits = 4,
-                Source = "kfd",
-            },
-            new RocmDetectedDevice
-            {
-                GfxArch = "gfx1100",
-                DeviceIndex = 1,
-                ComputeUnits = 192,
-                Source = "kfd",
-            },
-        };
-        var dgpuFirst = new[]
-        {
-            new RocmDetectedDevice
-            {
-                GfxArch = "gfx1100",
-                DeviceIndex = 0,
-                ComputeUnits = 192,
-                Source = "kfd",
-            },
-            new RocmDetectedDevice
-            {
-                GfxArch = "gfx1036",
-                DeviceIndex = 1,
-                ComputeUnits = 4,
-                Source = "kfd",
-            },
-        };
+        const string gpuNode = "simd_count 32\ngfx_target_version 120001\nlocation_id 2560\n";
 
-        Assert.AreEqual("gfx1100", RocmArchDetector.SelectPreferred(apuFirst)!.GfxArch);
-        Assert.AreEqual("gfx1100", RocmArchDetector.SelectPreferred(dgpuFirst)!.GfxArch);
+        var device = RocmArchDetector.TryParseNode(gpuNode, 0);
+
+        Assert.IsNotNull(device);
+        Assert.AreEqual("0000:0a:00.0", device.PciAddress);
     }
 
     [TestMethod]
-    public void RocmArchDetector_SelectPreferred_BreaksTiesOnDeviceIndex()
+    public void RocmArchDetector_TryParseNode_LeavesPciAddressNullWhenLocationIsMissing()
     {
-        var first = new RocmDetectedDevice
-        {
-            GfxArch = "gfx1100",
-            DeviceIndex = 0,
-            ComputeUnits = 192,
-            Source = "kfd",
-        };
-        var second = new RocmDetectedDevice
-        {
-            GfxArch = "gfx1100",
-            DeviceIndex = 1,
-            ComputeUnits = 192,
-            Source = "kfd",
-        };
+        const string gpuNode = "simd_count 32\ngfx_target_version 120001\n";
 
-        Assert.AreEqual(0, RocmArchDetector.SelectPreferred([first, second])!.DeviceIndex);
+        var device = RocmArchDetector.TryParseNode(gpuNode, 0);
+
+        Assert.IsNotNull(device);
+        Assert.IsNull(device.PciAddress);
+    }
+
+    [DataTestMethod]
+    [DataRow(4608, 0, "0000:12:00.0")]
+    [DataRow(4608, 1, "0001:12:00.0")]
+    [DataRow(0x0a08, 0, "0000:0a:01.0")]
+    [DataRow(0x000f, 0, "0000:00:01.7")]
+    [DataRow(-1, 0, null)]
+    [DataRow(4608, 0x10000, null)]
+    public void RocmSupport_FormatPciAddress_DecodesKfdLocation(int locationId, int domain, string? expected)
+    {
+        Assert.AreEqual(expected, RocmSupport.FormatPciAddress(locationId, domain));
+    }
+
+    [DataTestMethod]
+    [DataRow("12:00.0", "0000:12:00.0")]
+    [DataRow("0000:12:00.0", "0000:12:00.0")]
+    [DataRow("0001:AB:1F.7", "0001:ab:1f.7")]
+    [DataRow("0b:00.0", "0000:0b:00.0")]
+    [DataRow("0000:0b:00.8", null)]
+    [DataRow("invalid", null)]
+    [DataRow(null, null)]
+    public void RocmSupport_TryGetCanonicalPciAddress_NormalisesTheSlot(string? address, string? expected)
+    {
+        Assert.AreEqual(expected, RocmSupport.TryGetCanonicalPciAddress(address));
     }
 
     [TestMethod]
@@ -677,7 +661,9 @@ public class RocmPackageHelperTests
     [TestMethod]
     public void ChooseDriverDevice_ReturnsNullWithoutDevices()
     {
-        Assert.IsNull(RocmPackageHelper.ChooseDriverDevice([], "AMD Radeon AI PRO R9700"));
+        Assert.IsNull(
+            RocmPackageHelper.ChooseDriverDevice([], [], new GpuInfo { Name = "AMD Test Adapter A" })
+        );
     }
 
     [TestMethod]
@@ -690,7 +676,7 @@ public class RocmPackageHelperTests
                 GfxArch = "gfx1100",
                 DeviceIndex = 0,
                 ComputeUnits = 96,
-                BoardName = "AMD Radeon RX 7900 XTX",
+                BoardName = "AMD Test Board A",
                 Source = "kfd",
             },
             new()
@@ -698,25 +684,168 @@ public class RocmPackageHelperTests
                 GfxArch = "gfx1201",
                 DeviceIndex = 1,
                 ComputeUnits = 32,
-                BoardName = "AMD Radeon AI PRO R9700",
+                BoardName = "AMD Test Board B",
                 Source = "kfd",
             },
         ];
 
         Assert.AreEqual(
             "gfx1201",
-            RocmPackageHelper.ChooseDriverDevice(devices, "AMD Radeon AI PRO R9700")?.GfxArch
+            RocmPackageHelper
+                .ChooseDriverDevice(devices, [], new GpuInfo { Name = "AMD Test Board B" })
+                ?.GfxArch
         );
         Assert.AreEqual(
             "gfx1100",
-            RocmPackageHelper.ChooseDriverDevice(devices, "AMD Radeon RX 7900 XTX")?.GfxArch
+            RocmPackageHelper
+                .ChooseDriverDevice(devices, [], new GpuInfo { Name = "AMD Test Board A" })
+                ?.GfxArch
         );
     }
 
     [TestMethod]
-    public void ChooseDriverDevice_PrefersTheMostComputeWithoutAPreference()
+    public void ChooseDriverDevice_PrefersThePciAddressWhenThereIsNoBoardName()
     {
-        // The APU reports far more memory than the card has VRAM, so memory alone would pick it.
+        // Linux KFD nodes carry a PCI address but no board name. An explicit preference must win even
+        // when another device reports more compute units and more memory.
+        IReadOnlyList<RocmDetectedDevice> devices =
+        [
+            new()
+            {
+                GfxArch = "gfx1100",
+                DeviceIndex = 0,
+                ComputeUnits = 96,
+                PciAddress = "0000:0a:00.0",
+                Source = "kfd",
+            },
+            new()
+            {
+                GfxArch = "gfx1201",
+                DeviceIndex = 1,
+                ComputeUnits = 32,
+                PciAddress = "0000:0b:00.0",
+                Source = "kfd",
+            },
+        ];
+        GpuInfo[] adapters =
+        [
+            new()
+            {
+                Index = 0,
+                Name = "AMD Test Adapter A",
+                MemoryBytes = 16UL * Size.GiB,
+                PciAddress = "0000:0a:00.0",
+            },
+            new()
+            {
+                Index = 1,
+                Name = "AMD Test Adapter B",
+                MemoryBytes = 8UL * Size.GiB,
+                PciAddress = "0000:0b:00.0",
+            },
+        ];
+
+        Assert.AreEqual(
+            "gfx1201",
+            RocmPackageHelper
+                .ChooseDriverDevice(
+                    devices,
+                    adapters,
+                    new GpuInfo { Name = "AMD Test Adapter B", PciAddress = "0000:0b:00.0" }
+                )
+                ?.GfxArch
+        );
+    }
+
+    [TestMethod]
+    public void ChooseDriverDevice_PrefersTheMostMemoryWithoutAPreference()
+    {
+        // Video memory is the primary capability signal for diffusion workloads. The device with more
+        // memory must win even when the other reports more compute units.
+        IReadOnlyList<RocmDetectedDevice> devices =
+        [
+            new()
+            {
+                GfxArch = "gfx1100",
+                DeviceIndex = 0,
+                ComputeUnits = 96,
+                PciAddress = "0000:0a:00.0",
+                Source = "kfd",
+            },
+            new()
+            {
+                GfxArch = "gfx1201",
+                DeviceIndex = 1,
+                ComputeUnits = 32,
+                PciAddress = "0000:0b:00.0",
+                Source = "kfd",
+            },
+        ];
+        GpuInfo[] adapters =
+        [
+            new()
+            {
+                Index = 0,
+                Name = "AMD Test Adapter A",
+                MemoryBytes = 8UL * Size.GiB,
+                PciAddress = "0000:0a:00.0",
+            },
+            new()
+            {
+                Index = 1,
+                Name = "AMD Test Adapter B",
+                MemoryBytes = 16UL * Size.GiB,
+                PciAddress = "0000:0b:00.0",
+            },
+        ];
+
+        Assert.AreEqual("gfx1201", RocmPackageHelper.ChooseDriverDevice(devices, adapters, null)?.GfxArch);
+    }
+
+    [TestMethod]
+    public void ChooseDriverDevice_PrefersTheMostMemoryWhenMatchedByBoardName()
+    {
+        IReadOnlyList<RocmDetectedDevice> devices =
+        [
+            new()
+            {
+                GfxArch = "gfx1100",
+                DeviceIndex = 0,
+                ComputeUnits = 96,
+                BoardName = "AMD Test Board A",
+                Source = "opencl",
+            },
+            new()
+            {
+                GfxArch = "gfx1201",
+                DeviceIndex = 1,
+                ComputeUnits = 32,
+                BoardName = "AMD Test Board B",
+                Source = "opencl",
+            },
+        ];
+        GpuInfo[] adapters =
+        [
+            new()
+            {
+                Index = 0,
+                Name = "AMD Test Board A",
+                MemoryBytes = 8UL * Size.GiB,
+            },
+            new()
+            {
+                Index = 1,
+                Name = "AMD Test Board B",
+                MemoryBytes = 16UL * Size.GiB,
+            },
+        ];
+
+        Assert.AreEqual("gfx1201", RocmPackageHelper.ChooseDriverDevice(devices, adapters, null)?.GfxArch);
+    }
+
+    [TestMethod]
+    public void ChooseDriverDevice_PrefersTheMostComputeWhenMemoryTies()
+    {
         IReadOnlyList<RocmDetectedDevice> devices =
         [
             new()
@@ -724,7 +853,7 @@ public class RocmPackageHelperTests
                 GfxArch = "gfx1036",
                 DeviceIndex = 0,
                 ComputeUnits = 2,
-                BoardName = "AMD Radeon(TM) Graphics",
+                BoardName = "AMD Test Integrated",
                 Source = "opencl",
             },
             new()
@@ -732,12 +861,27 @@ public class RocmPackageHelperTests
                 GfxArch = "gfx1100",
                 DeviceIndex = 1,
                 ComputeUnits = 96,
-                BoardName = "AMD Radeon RX 7900 XTX",
+                BoardName = "AMD Test Discrete",
                 Source = "opencl",
             },
         ];
+        GpuInfo[] adapters =
+        [
+            new()
+            {
+                Index = 0,
+                Name = "AMD Test Integrated",
+                MemoryBytes = 4UL * Size.GiB,
+            },
+            new()
+            {
+                Index = 1,
+                Name = "AMD Test Discrete",
+                MemoryBytes = 4UL * Size.GiB,
+            },
+        ];
 
-        Assert.AreEqual("gfx1100", RocmPackageHelper.ChooseDriverDevice(devices, null)?.GfxArch);
+        Assert.AreEqual("gfx1100", RocmPackageHelper.ChooseDriverDevice(devices, adapters, null)?.GfxArch);
     }
 
     [TestMethod]
@@ -761,14 +905,13 @@ public class RocmPackageHelperTests
             },
         ];
 
-        Assert.AreEqual("gfx1200", RocmPackageHelper.ChooseDriverDevice(devices, null)?.GfxArch);
-        Assert.AreEqual(0, RocmPackageHelper.ChooseDriverDevice(devices, null)?.DeviceIndex);
+        Assert.AreEqual("gfx1200", RocmPackageHelper.ChooseDriverDevice(devices, [], null)?.GfxArch);
+        Assert.AreEqual(0, RocmPackageHelper.ChooseDriverDevice(devices, [], null)?.DeviceIndex);
     }
 
     [TestMethod]
     public void ChooseDriverDevice_FallsBackToComputeWhenTheNameDoesNotPair()
     {
-        // lspci carries extra tokens, so a name that does not pair must not silence the fallback.
         IReadOnlyList<RocmDetectedDevice> devices =
         [
             new()
@@ -776,14 +919,95 @@ public class RocmPackageHelperTests
                 GfxArch = "gfx1100",
                 DeviceIndex = 0,
                 ComputeUnits = 96,
-                BoardName = "AMD Radeon RX 7900 XTX",
+                BoardName = "AMD Test Board",
                 Source = "kfd",
+            },
+        ];
+        GpuInfo[] adapters =
+        [
+            new()
+            {
+                Index = 0,
+                Name = "OEM Description",
+                MemoryBytes = 8UL * Size.GiB,
             },
         ];
 
         Assert.AreEqual(
             "gfx1100",
-            RocmPackageHelper.ChooseDriverDevice(devices, "Navi 31 [Radeon RX 7900 XTX]")?.GfxArch
+            RocmPackageHelper
+                .ChooseDriverDevice(devices, adapters, new GpuInfo { Name = "OEM Description" })
+                ?.GfxArch
+        );
+    }
+
+    [TestMethod]
+    public void ResolveAdapterForDevice_PairsTheAdapterByPciAddressBeforeName()
+    {
+        GpuInfo[] adapters =
+        [
+            new()
+            {
+                Index = 0,
+                Name = "AMD Test Adapter A",
+                MemoryBytes = 8UL * Size.GiB,
+                PciAddress = "0000:0a:00.0",
+            },
+            new()
+            {
+                Index = 1,
+                Name = "AMD Test Adapter B",
+                MemoryBytes = 16UL * Size.GiB,
+                PciAddress = "0000:0b:00.0",
+            },
+        ];
+        RocmDetectedDevice device = new()
+        {
+            GfxArch = "gfx1201",
+            DeviceIndex = 1,
+            ComputeUnits = 32,
+            PciAddress = "0000:0b:00.0",
+            Source = "kfd",
+        };
+
+        Assert.AreEqual(
+            "AMD Test Adapter B",
+            RocmPackageHelper.ResolveAdapterForDevice(adapters, adapters, null, device)?.Name
+        );
+    }
+
+    [TestMethod]
+    public void ResolveAdapterForDevice_ReturnsThePciMatchOverTheUserPreference()
+    {
+        GpuInfo[] adapters =
+        [
+            new()
+            {
+                Index = 0,
+                Name = "AMD Test Adapter A",
+                MemoryBytes = 16UL * Size.GiB,
+                PciAddress = "0000:0a:00.0",
+            },
+            new()
+            {
+                Index = 1,
+                Name = "AMD Test Adapter B",
+                MemoryBytes = 8UL * Size.GiB,
+                PciAddress = "0000:0b:00.0",
+            },
+        ];
+        RocmDetectedDevice device = new()
+        {
+            GfxArch = "gfx1201",
+            DeviceIndex = 1,
+            ComputeUnits = 32,
+            PciAddress = "0000:0b:00.0",
+            Source = "kfd",
+        };
+
+        Assert.AreEqual(
+            "AMD Test Adapter B",
+            RocmPackageHelper.ResolveAdapterForDevice(adapters, adapters, adapters[0], device)?.Name
         );
     }
 
@@ -795,14 +1019,14 @@ public class RocmPackageHelperTests
             new()
             {
                 Index = 0,
-                Name = "AMD Radeon RX 7900 XTX",
-                MemoryBytes = 24UL * Size.GiB,
+                Name = "AMD Test Adapter A",
+                MemoryBytes = 8UL * Size.GiB,
             },
             new()
             {
                 Index = 1,
-                Name = "AMD Radeon AI PRO R9700",
-                MemoryBytes = 32UL * Size.GiB,
+                Name = "AMD Test Adapter B",
+                MemoryBytes = 16UL * Size.GiB,
             },
         ];
         RocmDetectedDevice device = new()
@@ -810,12 +1034,12 @@ public class RocmPackageHelperTests
             GfxArch = "gfx1201",
             DeviceIndex = 1,
             ComputeUnits = 32,
-            BoardName = "AMD Radeon AI PRO R9700",
+            BoardName = "AMD Test Adapter B",
             Source = "opencl",
         };
 
         Assert.AreEqual(
-            "AMD Radeon AI PRO R9700",
+            "AMD Test Adapter B",
             RocmPackageHelper.ResolveAdapterForDevice(adapters, adapters, null, device)?.Name
         );
     }
@@ -828,20 +1052,20 @@ public class RocmPackageHelperTests
             new()
             {
                 Index = 0,
-                Name = "NVIDIA GeForce RTX 4090",
-                MemoryBytes = 24UL * Size.GiB,
+                Name = "NVIDIA Test Adapter",
+                MemoryBytes = 16UL * Size.GiB,
             },
             new()
             {
                 Index = 1,
-                Name = "AMD Radeon AI PRO R9700",
-                MemoryBytes = 32UL * Size.GiB,
+                Name = "AMD Test Adapter A",
+                MemoryBytes = 8UL * Size.GiB,
             },
             new()
             {
                 Index = 2,
-                Name = "AMD Radeon RX 7900 XTX",
-                MemoryBytes = 24UL * Size.GiB,
+                Name = "AMD Test Adapter B",
+                MemoryBytes = 16UL * Size.GiB,
             },
         ];
         GpuInfo[] amdAdapters = [adapters[1], adapters[2]];
@@ -855,14 +1079,14 @@ public class RocmPackageHelperTests
 
         // No board name, but a preference is set.
         Assert.AreEqual(
-            "AMD Radeon RX 7900 XTX",
+            "AMD Test Adapter B",
             RocmPackageHelper.ResolveAdapterForDevice(amdAdapters, amdAdapters, amdAdapters[1], unnamed)?.Name
         );
 
         // Neither, so the first supported adapter stands in. It is deliberately not chosen by device index:
         // that index belongs to the driver's list, not to the adapters.
         Assert.AreEqual(
-            "AMD Radeon AI PRO R9700",
+            "AMD Test Adapter A",
             RocmPackageHelper.ResolveAdapterForDevice(amdAdapters, amdAdapters, null, unnamed)?.Name
         );
     }
@@ -878,7 +1102,7 @@ public class RocmPackageHelperTests
     [DataRow("gfx1201", false)]
     [DataRow("gfx1300", false)]
     [DataRow(null, false)]
-    [DataRow("AMD Radeon(TM) Graphics", false)]
+    [DataRow("AMD Test Name", false)]
     public void RocmSupport_WeakIntegratedArchitectures_AreRefused(string? gfxArch, bool expected)
     {
         Assert.AreEqual(expected, RocmSupport.IsWeakIntegratedArchitecture(gfxArch));
@@ -892,7 +1116,7 @@ public class RocmPackageHelperTests
             GfxArch = "gfx1036",
             DeviceIndex = 0,
             ComputeUnits = 2,
-            BoardName = "AMD Radeon(TM) Graphics",
+            BoardName = "AMD Test Integrated",
             Source = "opencl",
         };
         RocmDetectedDevice discrete = new()
@@ -900,7 +1124,7 @@ public class RocmPackageHelperTests
             GfxArch = "gfx1201",
             DeviceIndex = 1,
             ComputeUnits = 32,
-            BoardName = "AMD Radeon AI PRO R9700",
+            BoardName = "AMD Test Discrete",
             Source = "opencl",
         };
 
@@ -916,27 +1140,27 @@ public class RocmPackageHelperTests
     [TestMethod]
     public void ResolveAdapterForDevice_PrefersTheBoardName_WhenTwoAdaptersShareIt()
     {
-        // The card is listed twice, and an APU sits between the entries. The device reports the card's board
-        // name and the driver's index of 1, which used to select the APU by position.
+        // The board is listed twice, with a different adapter between the entries. The device reports the
+        // board name and a driver index that would otherwise point at the middle entry.
         GpuInfo[] amdAdapters =
         [
             new()
             {
                 Index = 1,
-                Name = "AMD Radeon AI PRO R9700",
-                MemoryBytes = 32UL * Size.GiB,
-            },
-            new()
-            {
-                Index = 4,
-                Name = "AMD Radeon 890M Graphics",
+                Name = "AMD Test Board",
                 MemoryBytes = 16UL * Size.GiB,
             },
             new()
             {
+                Index = 4,
+                Name = "AMD Test Other",
+                MemoryBytes = 8UL * Size.GiB,
+            },
+            new()
+            {
                 Index = 5,
-                Name = "AMD Radeon AI PRO R9700",
-                MemoryBytes = 32UL * Size.GiB,
+                Name = "AMD Test Board",
+                MemoryBytes = 16UL * Size.GiB,
             },
         ];
         RocmDetectedDevice device = new()
@@ -944,12 +1168,12 @@ public class RocmPackageHelperTests
             GfxArch = "gfx1201",
             DeviceIndex = 1,
             ComputeUnits = 32,
-            BoardName = "AMD Radeon AI PRO R9700",
+            BoardName = "AMD Test Board",
             Source = "opencl",
         };
 
         Assert.AreEqual(
-            "AMD Radeon AI PRO R9700",
+            "AMD Test Board",
             RocmPackageHelper.ResolveAdapterForDevice(amdAdapters, amdAdapters, null, device)?.Name
         );
 
@@ -961,16 +1185,15 @@ public class RocmPackageHelperTests
     }
 
     [DataTestMethod]
-    [DataRow("AMD Radeon AI PRO R9700", "AMD Radeon AI PRO R9700", true)]
-    [DataRow("AMD Radeon AI PRO R9700", "amd radeon ai pro r9700", true)]
-    [DataRow("AMD Radeon(TM) Graphics", "AMD Radeon RX 7900 XTX", false)]
-    [DataRow("AMD Radeon RX 7900 XTX", "Navi 31 [Radeon RX 7900 XTX]", false)]
-    [DataRow(null, "AMD Radeon AI PRO R9700", false)]
-    [DataRow("AMD Radeon AI PRO R9700", null, false)]
+    [DataRow("AMD Test Board", "AMD Test Board", true)]
+    [DataRow("AMD Test Board", "amd test board", true)]
+    [DataRow("AMD Test Board", "AMD Test Other", false)]
+    [DataRow("AMD Test Board", "OEM [Test Board]", false)]
+    [DataRow(null, "AMD Test Board", false)]
+    [DataRow("AMD Test Board", null, false)]
     public void BoardNamesMatch_PairsOnlyTheSameBoard(string? boardName, string? adapterName, bool expected)
     {
         // One implementation, used by the ROCm helper and the hardware helpers alike.
         Assert.AreEqual(expected, RocmSupport.BoardNamesMatch(boardName, adapterName));
-        Assert.AreEqual(expected, RocmPackageHelper.BoardNameMatches(boardName, adapterName));
     }
 }

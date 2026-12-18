@@ -10,6 +10,9 @@ public record GpuInfo
     public ulong MemoryBytes { get; init; }
     public string? ComputeCapability { get; init; }
 
+    /// <summary>Canonical PCI bus id when the platform reports one, such as <c>0000:12:00.0</c>.</summary>
+    public string? PciAddress { get; init; }
+
     /// <summary>
     /// Gets the compute capability as a comparable decimal value (e.g. "8.6" becomes 8.6m)
     /// Returns null if compute capability is not available

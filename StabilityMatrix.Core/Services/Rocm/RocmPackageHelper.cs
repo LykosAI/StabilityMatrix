@@ -620,7 +620,7 @@ public class RocmPackageHelper : IRocmPackageHelper
         }
 
         var preferredAdapter = TryResolvePreferredAmdGpu(amdGpus, settingsManager.Settings.PreferredGpu);
-        var driverDevice = ChooseDriverDevice(supportedDriverDevices, preferredAdapter?.Name);
+        var driverDevice = ChooseDriverDevice(supportedDriverDevices, amdGpus, preferredAdapter);
         var detectedArch = driverDevice is null
             ? null
             : RocmSupport.TryGetCanonicalArchitecture(driverDevice.GfxArch);
@@ -635,26 +635,6 @@ public class RocmPackageHelper : IRocmPackageHelper
             )
             ?? GetSupportedFallbackGfxArch(supportedAmdGpus);
 
-        if (!string.IsNullOrWhiteSpace(runtimeGfxArch))
-        {
-            Logger.Info(
-                "ROCm machine state: arch {GfxArch} from {Source}, adapter {Adapter}, {DeviceCount} supported device(s) of {ReportedCount} reported.",
-                runtimeGfxArch,
-                driverDevice?.Source ?? "adapter name table",
-                selectedGpu?.Name ?? "none",
-                supportedDriverDevices.Count,
-                driverDevices.Count
-            );
-
-            if (!RocmSupport.IsKnownArchitecture(runtimeGfxArch))
-            {
-                Logger.Info(
-                    "ROCm: {GfxArch} is not an architecture this build knows, so the install checks the index for its device package and environment defaults stay conservative.",
-                    runtimeGfxArch
-                );
-            }
-        }
-
         var isCompatible = !string.IsNullOrWhiteSpace(runtimeGfxArch);
 
         if (isCompatible)
@@ -667,6 +647,14 @@ public class RocmPackageHelper : IRocmPackageHelper
                 driverDevices.Count,
                 supportedDriverDevices.Count
             );
+
+            if (!RocmSupport.IsKnownArchitecture(runtimeGfxArch))
+            {
+                Logger.Info(
+                    "ROCm: {GfxArch} is not an architecture this build knows, so the install checks the index for its device package and environment defaults stay conservative.",
+                    runtimeGfxArch
+                );
+            }
 
             var architectures = supportedDriverDevices
                 .Select(device => device.GfxArch)
@@ -697,13 +685,14 @@ public class RocmPackageHelper : IRocmPackageHelper
     }
 
     /// <summary>
-    /// Device the install should target: the one whose board name matches the preferred adapter, otherwise
-    /// the one with the most compute units. Deterministic, and never null when the list is not empty, so an
-    /// APU reporting more shared memory than a card has VRAM cannot win on memory alone.
+    /// Device the install should target: the preferred adapter by PCI address or board name, otherwise the
+    /// device with the most video memory, then the most compute units, then the lowest index. Memory comes
+    /// from the matching system adapter; devices without a match fall back to compute units.
     /// </summary>
     internal static RocmDetectedDevice? ChooseDriverDevice(
         IReadOnlyList<RocmDetectedDevice> devices,
-        string? preferredAdapterName
+        IReadOnlyList<GpuInfo> adapters,
+        GpuInfo? preferredAdapter
     )
     {
         if (devices.Count == 0)
@@ -711,27 +700,69 @@ public class RocmPackageHelper : IRocmPackageHelper
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(preferredAdapterName))
+        if (preferredAdapter is not null)
         {
-            var matches = devices
-                .Where(device => BoardNameMatches(device.BoardName, preferredAdapterName))
-                .ToList();
-
-            if (matches.Count == 1)
+            if (!string.IsNullOrWhiteSpace(preferredAdapter.PciAddress))
             {
-                return matches[0];
+                var addressMatches = devices
+                    .Where(device =>
+                        RocmSupport.PciAddressesMatch(device.PciAddress, preferredAdapter.PciAddress)
+                    )
+                    .ToList();
+
+                if (addressMatches.Count == 1)
+                {
+                    return addressMatches[0];
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(preferredAdapter.Name))
+            {
+                var nameMatches = devices
+                    .Where(device => RocmSupport.BoardNamesMatch(device.BoardName, preferredAdapter.Name))
+                    .ToList();
+
+                if (nameMatches.Count == 1)
+                {
+                    return nameMatches[0];
+                }
             }
         }
 
         return devices
-            .OrderByDescending(device => device.ComputeUnits)
+            .OrderByDescending(device => GetAdapterMemoryBytes(adapters, device))
+            .ThenByDescending(device => device.ComputeUnits)
             .ThenBy(device => device.DeviceIndex)
             .First();
     }
 
+    private static ulong GetAdapterMemoryBytes(IReadOnlyList<GpuInfo> adapters, RocmDetectedDevice device)
+    {
+        if (device.PciAddress is { } pciAddress)
+        {
+            var addressed = adapters.FirstOrDefault(gpu =>
+                RocmSupport.PciAddressesMatch(gpu.PciAddress, pciAddress)
+            );
+            if (addressed is not null)
+            {
+                return addressed.MemoryBytes;
+            }
+        }
+
+        if (device.BoardName is { } boardName)
+        {
+            return adapters
+                .FirstOrDefault(gpu => RocmSupport.BoardNamesMatch(boardName, gpu.Name))
+                ?.MemoryBytes
+                ?? 0;
+        }
+
+        return 0;
+    }
+
     /// <summary>
-    /// Adapter belonging to the chosen device, for the state record: by board name, then the user's
-    /// preference, then the device's position among the AMD adapters, then the first supported adapter.
+    /// Adapter belonging to the chosen device, for the state record: by PCI address, then board name,
+    /// then the user's preference, then the first supported adapter.
     /// </summary>
     internal static GpuInfo? ResolveAdapterForDevice(
         IReadOnlyList<GpuInfo> amdGpus,
@@ -740,9 +771,26 @@ public class RocmPackageHelper : IRocmPackageHelper
         RocmDetectedDevice? device
     )
     {
+        if (device?.PciAddress is { } pciAddress)
+        {
+            var addressed = amdGpus
+                .Where(gpu => RocmSupport.PciAddressesMatch(gpu.PciAddress, pciAddress))
+                .ToList();
+
+            if (addressed.Count > 0)
+            {
+                if (preferredAdapter is not null && addressed.Contains(preferredAdapter))
+                {
+                    return preferredAdapter;
+                }
+
+                return addressed[0];
+            }
+        }
+
         if (device?.BoardName is { } boardName)
         {
-            var named = amdGpus.Where(gpu => BoardNameMatches(boardName, gpu.Name)).ToList();
+            var named = amdGpus.Where(gpu => RocmSupport.BoardNamesMatch(boardName, gpu.Name)).ToList();
 
             // More than one adapter can carry the same board name, for instance when the same card appears
             // twice in the display class. Requiring exactly one match used to fall through to a positional
@@ -780,10 +828,6 @@ public class RocmPackageHelper : IRocmPackageHelper
             .Where(device => !RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch))
             .ToList();
 
-    /// <summary>Board name pairing, shared with the hardware helpers so both answer the same question.</summary>
-    internal static bool BoardNameMatches(string? boardName, string? adapterName) =>
-        RocmSupport.BoardNamesMatch(boardName, adapterName);
-
     /// <summary>
     /// Returns AMD GPUs from Stability Matrix's internal hardware model.
     /// This is the canonical GPU source for the ROCm helper and intentionally avoids package-local probing.
@@ -804,7 +848,9 @@ public class RocmPackageHelper : IRocmPackageHelper
         if (preferredGpu is null || !preferredGpu.IsAmd)
             return null;
 
-        var preferredMatch = availableGpus.FirstOrDefault(gpu => gpu.Equals(preferredGpu));
+        var preferredMatch = availableGpus.FirstOrDefault(gpu =>
+            RocmSupport.PciAddressesMatch(gpu.PciAddress, preferredGpu.PciAddress)
+        ) ?? availableGpus.FirstOrDefault(gpu => gpu.Equals(preferredGpu));
         if (preferredMatch is not null)
             return preferredMatch;
 

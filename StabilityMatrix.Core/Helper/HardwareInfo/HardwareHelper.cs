@@ -106,6 +106,7 @@ public static partial class HardwareHelper
                 Index = gpuIndex++,
                 Name = name,
                 MemoryBytes = memoryBytes,
+                PciAddress = RocmSupport.TryGetCanonicalPciAddress(gpuId),
             };
         }
     }
@@ -339,6 +340,7 @@ public static partial class HardwareHelper
                                     Index = index,
                                     MemoryBytes = gpu.MemoryBytes,
                                     ComputeCapability = gpu.ComputeCapability,
+                                    PciAddress = gpu.PciAddress,
                                 }
                         );
 

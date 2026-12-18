@@ -1,8 +1,8 @@
 ﻿using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
-using System.Text.RegularExpressions;
 using NLog;
+using StabilityMatrix.Core.Models.Rocm;
 
 namespace StabilityMatrix.Core.Services.Rocm;
 
@@ -28,6 +28,9 @@ internal sealed record RocmDetectedDevice
     /// <summary>Board name the driver reports, when it reports one.</summary>
     public string? BoardName { get; init; }
 
+    /// <summary>Canonical PCI bus id when the driver exposes one, such as <c>0000:12:00.0</c>.</summary>
+    public string? PciAddress { get; init; }
+
     /// <summary>Where the answer came from: <c>kfd</c> or <c>opencl</c>.</summary>
     public required string Source { get; init; }
 }
@@ -38,7 +41,7 @@ internal sealed record RocmDetectedDevice
 /// through OpenCL, whose device name is the ISA target itself. Both paths are read-only and return an
 /// empty list rather than throwing, which leaves the adapter-name table as the fallback either way.
 /// </summary>
-internal static partial class RocmArchDetector
+internal static class RocmArchDetector
 {
     private const string KfdNodesPath = "/sys/class/kfd/kfd/topology/nodes";
 
@@ -123,16 +126,23 @@ internal static partial class RocmArchDetector
 
         foreach (var nodePath in nodePaths)
         {
-            var propertiesPath = Path.Combine(nodePath, "properties");
-            if (!File.Exists(propertiesPath))
+            try
             {
-                continue;
-            }
+                var propertiesPath = Path.Combine(nodePath, "properties");
+                if (!File.Exists(propertiesPath))
+                {
+                    continue;
+                }
 
-            var device = TryParseNode(File.ReadAllText(propertiesPath), devices.Count);
-            if (device is not null)
+                var device = TryParseNode(File.ReadAllText(propertiesPath), devices.Count);
+                if (device is not null)
+                {
+                    devices.Add(device);
+                }
+            }
+            catch (Exception exception)
             {
-                devices.Add(device);
+                Logger.Debug(exception, "Skipping a KFD node that could not be read.");
             }
         }
 
@@ -218,19 +228,8 @@ internal static partial class RocmArchDetector
     /// Accepts only a bare ISA target reported by the driver, so a device name carrying marketing text or
     /// a driver that reports something unexpected cannot inject an architecture.
     /// </summary>
-    internal static string? NormalizeGfxName(string? deviceName)
-    {
-        if (string.IsNullOrWhiteSpace(deviceName))
-        {
-            return null;
-        }
-
-        var name = deviceName.Trim().ToLowerInvariant();
-        return GfxNamePattern().IsMatch(name) ? name : null;
-    }
-
-    [GeneratedRegex(@"^gfx[0-9a-f]{3,4}$")]
-    private static partial Regex GfxNamePattern();
+    internal static string? NormalizeGfxName(string? deviceName) =>
+        RocmSupport.TryGetCanonicalArchitecture(deviceName);
 
     [SupportedOSPlatform("windows")]
     private static IntPtr[]? TryGetPlatformIds()
@@ -316,25 +315,22 @@ internal static partial class RocmArchDetector
             return null;
         }
 
+        string? pciAddress = null;
+        if (values.TryGetValue("location_id", out var locationId))
+        {
+            var domain = values.TryGetValue("domain", out var domainValue) ? domainValue : 0;
+            pciAddress = RocmSupport.FormatPciAddress(locationId, domain);
+        }
+
         return new RocmDetectedDevice
         {
             GfxArch = FormatGfxTarget(targetVersion),
             DeviceIndex = deviceIndex,
             ComputeUnits = simdCount,
+            PciAddress = pciAddress,
             Source = "kfd",
         };
     }
-
-    /// <summary>
-    /// Picks the device an install should target when the user has no preference: the one with the most
-    /// compute. An APU reports a handful of units, a discrete card reports tens to hundreds, and driver
-    /// enumeration order is not a reliable indicator of which is which.
-    /// </summary>
-    internal static RocmDetectedDevice? SelectPreferred(IReadOnlyList<RocmDetectedDevice> devices) =>
-        devices
-            .OrderByDescending(device => device.ComputeUnits)
-            .ThenBy(device => device.DeviceIndex)
-            .FirstOrDefault();
 
     /// <summary>
     /// Decodes the KFD <c>gfx_target_version</c> integer into its ISA name: 110000 to gfx1100,

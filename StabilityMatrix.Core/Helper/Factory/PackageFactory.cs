@@ -170,8 +170,7 @@ public class PackageFactory : IPackageFactory
                 downloadService,
                 prerequisiteHelper,
                 pyInstallationManager,
-                pipWheelService,
-                rocmPackageHelper
+                pipWheelService
             ),
             "voltaML-fast-stable-diffusion" => new VoltaML(
                 githubApiCache,

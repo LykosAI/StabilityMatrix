@@ -59,24 +59,25 @@ Architectures in the `gfx110x`, `gfx115x`, and `gfx120x` ranges are treated as "
 - On modern architectures it applies a set of ROCm performance and attention environment variables at launch (MIOpen find-mode tuning, AOTriton experimental flash attention, `COMFYUI_ENABLE_MIOPEN` for ComfyUI and `ENABLE_MIOPEN` for Forge Neo, and an allocator tuning string). AOTriton is excluded on the `gfx1152` / `gfx1153` APU architectures, which it does not yet support. Legacy architectures instead force a math SDP fallback. The full variable list and exactly which ones are auto-applied are documented in [Environment Variables](environment-variables.md#amd-and-rocm-variables).
 - ComfyUI offers optional extra commands for supported AMD GPUs, including **Install Triton and SageAttention (ROCm)** (Sage Attention 1.x), **Install Flash Attention (ROCm)** (legacy architectures), an **Install ROCm Development SDK** step, and an **Install bitsandbytes (ROCm)** step for Python 3.12 environments.
 - **Packages:** ComfyUI, Stable Diffusion WebUI Reforge, Stable Diffusion WebUI Forge - Neo, InvokeAI, SwarmUI, Wan2GP, Fizgig and Omnichar Studio are supported by this install path.
-  > [!NOTE] While not managed by Stability Matrix for ROCm installs, SD.Next has a Windows-native ROCm install when the "ROCm" Pytorch index is selected in Advanced Installation Options during initial package install and `--use-rocm` is set in launch options. This install path is internally handled by SD.Next itself and currently only supports RDNA2 dedicated GPUs, RDNA3, RDNA3.5, and RDNA4 GPUs.
+  > [!NOTE] While not managed by Stability Matrix for ROCm installs, SD.Next installs its own ROCm SDK and torch when launched with the ROCm backend. On AMD systems it defaults to ROCm on both Windows and Linux, and ZLUDA remains an explicit Advanced Install choice. Its Windows ROCm path installs per-architecture packages from AMD's ROCm feed, so support follows whatever architectures AMD publishes there; see the ROCm/TheRock GPU support table for the current list.
 
 **Caveats:**
 
 - Windows AMD ROCm implementation for Stability Matrix is explicitly in an experimental state. While these package installations are generally in a working state, untested or edge-case issues and incompatibilities may appear. Stability Matrix prints a notice asking you to report issues to Stability Matrix first, since the setup may not be officially supported by the upstream package developers.
-- Only the architectures listed above are eligible. If your AMD GPU is not on the list, the recommended default becomes ZLUDA or DirectML instead. For a more detailed list of compatible AMD GPU architectures, please refer to the ROCm/TheRock [GPU Support](https://github.com/ROCm/TheRock/blob/main/SUPPORTED_GPUS.md#rocm-on-windows) table.
+- Only the architectures listed above are eligible. If your AMD GPU is not on the list, the recommended default becomes ZLUDA or DirectML instead. For SD.Next, an unsupported architecture fails its own ROCm installer instead of being routed to ZLUDA automatically. For a more detailed list of compatible AMD GPU architectures, please refer to the ROCm/TheRock [GPU Support](https://github.com/ROCm/TheRock/blob/main/SUPPORTED_GPUS.md#rocm-on-windows) table.
 
 ### ZLUDA
 
 ZLUDA is a CUDA-to-AMD translation layer used by dedicated AMD-on-Windows packages. It is recommended on Windows AMD systems that are not covered by native ROCm.
 
-- **Packages:** ComfyUI-Zluda, Stable Diffusion WebUI AMDGPU Forge, and SD.Next (which lists ZLUDA among its backends).
+- **Packages:** ComfyUI-Zluda, Stable Diffusion WebUI AMDGPU Forge, and SD.Next (manual Advanced Install choice only).
 - **What Stability Matrix does automatically:**
-  - Installs the ZLUDA runtime along with the required HIP SDK prerequisite (HIP SDK 6.4) and, for ComfyUI-Zluda, Visual Studio Build Tools for C++. Torch itself is installed from the CUDA index, since ZLUDA translates CUDA calls.
+  - For ComfyUI-Zluda and AMDGPU Forge, installs the ZLUDA runtime along with the required HIP SDK prerequisite (HIP SDK 6.4) and, for ComfyUI-Zluda, Visual Studio Build Tools for C++. Torch itself is installed from the CUDA index, since ZLUDA translates CUDA calls. SD.Next does not get a HIP SDK prerequisite from Stability Matrix; selecting ZLUDA there expects a system HIP SDK that the user installed separately.
   - ComfyUI-Zluda sets its own launch-time environment variables (`FLASH_ATTENTION_TRITON_AMD_ENABLE`, `MIOPEN_FIND_MODE`, `MIOPEN_LOG_LEVEL`, `ZLUDA_COMGR_LOG_LEVEL`, and a `TRITON_OVERRIDE_ARCH` derived from your GPU's `gfx` arch). See [Environment Variables](environment-variables.md#amd-and-rocm-variables) for details.
 - **Caveats:**
   - Installing the HIP SDK and Build Tools may require administrator privileges and a reboot.
   - AMD GPUs below the RX 6800 may require additional manual setup (both ComfyUI-Zluda and AMDGPU Forge carry this disclaimer).
+  - SD.Next's ZLUDA option relies on a system HIP SDK and is not provisioned by Stability Matrix.
   - ZLUDA is generally faster than DirectML for supported operations but remains an experimental translation layer.
 
 ### DirectML

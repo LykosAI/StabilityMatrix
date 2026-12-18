@@ -11,11 +11,9 @@ using StabilityMatrix.Core.Models.FileInterfaces;
 using StabilityMatrix.Core.Models.Packages.Config;
 using StabilityMatrix.Core.Models.Packages.Extensions;
 using StabilityMatrix.Core.Models.Progress;
-using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
 using StabilityMatrix.Core.Python;
 using StabilityMatrix.Core.Services;
-using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Core.Models.Packages;
 
@@ -26,8 +24,7 @@ public class VladAutomatic(
     IDownloadService downloadService,
     IPrerequisiteHelper prerequisiteHelper,
     IPyInstallationManager pyInstallationManager,
-    IPipWheelService pipWheelService,
-    IRocmPackageHelper rocmPackageHelper
+    IPipWheelService pipWheelService
 )
     : BaseGitPackage(
         githubApi,
@@ -69,27 +66,14 @@ public class VladAutomatic(
     public override TorchIndex GetRecommendedTorchVersion()
     {
         // SD.Next installs its own ROCm SDK and torch when it runs its installer, from the backend
-        // it was launched with, so the AMD choice only has to name a backend it can install here.
+        // it was launched with. AMD defaults to ROCm; ZLUDA remains a manual choice.
         if (PrefersAmdGpu())
         {
-            return GetAmdTorchIndex();
+            return TorchIndex.Rocm;
         }
 
         return base.GetRecommendedTorchVersion();
     }
-
-    private TorchIndex GetAmdTorchIndex()
-    {
-        // Zluda is the Windows fallback. On Linux SD.Next installs from whatever ROCm the host has.
-        if (Compat.IsWindows && !RocmSupport.IsPublishedOnAmdStableFeed(ResolvedAmdGfxArch()))
-        {
-            return TorchIndex.Zluda;
-        }
-
-        return TorchIndex.Rocm;
-    }
-
-    private string? ResolvedAmdGfxArch() => rocmPackageHelper.GetCompatibility().ResolvedGfxArch;
 
     private bool PrefersAmdGpu()
     {
@@ -233,8 +217,6 @@ public class VladAutomatic(
     public override string OutputFolderName => "outputs";
     public override IPackageExtensionManager ExtensionManager => new VladExtensionManager(this);
 
-    private bool DefaultsToAmdBackend(TorchIndex index) => PrefersAmdGpu() && GetAmdTorchIndex() == index;
-
     [SuppressMessage("ReSharper", "ArrangeObjectCreationWhenTypeNotEvident")]
     public override List<LaunchOptionDefinition> LaunchOptions =>
         [
@@ -301,14 +283,14 @@ public class VladAutomatic(
             {
                 Name = "Force use of AMD ROCm backend",
                 Type = LaunchOptionType.Bool,
-                InitialValue = DefaultsToAmdBackend(TorchIndex.Rocm),
+                InitialValue = PrefersAmdGpu(),
                 Options = ["--use-rocm"],
             },
             new()
             {
                 Name = "Force use of ZLUDA backend",
                 Type = LaunchOptionType.Bool,
-                InitialValue = DefaultsToAmdBackend(TorchIndex.Zluda),
+                InitialValue = false,
                 Options = ["--use-zluda"],
             },
             new()

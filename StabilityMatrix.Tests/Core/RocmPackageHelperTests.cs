@@ -73,11 +73,88 @@ public class RocmPackageHelperTests
     [TestMethod]
     public void RocmSupport_SupportedArchitectureFollowsTheReportedTarget()
     {
-        // A card the build has never seen is identified and installable, but carries no feature knowledge.
+        // A card the build has never seen is identified and installable, and modern lineage treats
+        // it as modern, but it carries no feature knowledge for feed publication.
         Assert.IsTrue(RocmSupport.IsSupportedArchitecture("gfx1300"));
         Assert.IsFalse(RocmSupport.IsKnownArchitecture("gfx1300"));
-        Assert.IsFalse(RocmSupport.SupportsFusedSdpa("gfx1300"));
+        Assert.IsTrue(RocmSupport.IsModernArchitecture("gfx1300"));
+        Assert.IsTrue(RocmSupport.SupportsFusedSdpa("gfx1300"));
         Assert.IsFalse(RocmSupport.UsesNightlyMultiArchPythonPackageIndex("gfx1300"));
+        Assert.IsFalse(RocmSupport.IsPublishedOnAmdStableFeed("gfx1300"));
+    }
+
+    [DataTestMethod]
+    [DataRow("gfx1100", true)]
+    [DataRow("gfx1103", true)]
+    [DataRow("gfx1150", true)]
+    [DataRow("gfx1152", true)]
+    [DataRow("gfx1153", true)]
+    [DataRow("gfx1201", true)]
+    [DataRow("gfx1250", true)]
+    [DataRow("gfx1300", true)]
+    [DataRow("gfx90a", true)]
+    [DataRow("gfx942", true)]
+    [DataRow("gfx950", true)]
+    [DataRow("gfx900", false)]
+    [DataRow("gfx906", false)]
+    [DataRow("gfx908", false)]
+    [DataRow("gfx909", false)]
+    [DataRow("gfx90c", false)]
+    [DataRow("gfx1010", false)]
+    [DataRow("gfx1030", false)]
+    [DataRow("gfx1036", false)]
+    [DataRow(null, false)]
+    public void RocmSupport_IsModernArchitecture_UsesLineageFloors(string? gfxArch, bool expected)
+    {
+        Assert.AreEqual(expected, RocmSupport.IsModernArchitecture(gfxArch));
+    }
+
+    [DataTestMethod]
+    [DataRow("gfx1300", false)]
+    [DataRow("gfx1250", false)]
+    [DataRow("gfx1100", false)]
+    [DataRow("gfx1152", false)]
+    [DataRow("gfx90a", false)]
+    [DataRow("gfx900", true)]
+    [DataRow("gfx908", true)]
+    [DataRow("gfx1010", true)]
+    [DataRow("gfx1030", true)]
+    [DataRow(null, false)]
+    public void RocmSupport_IsLegacyArchitecture_FollowsModernLineage(string? gfxArch, bool expected)
+    {
+        Assert.AreEqual(expected, RocmSupport.IsLegacyArchitecture(gfxArch));
+    }
+
+    [DataTestMethod]
+    [DataRow("gfx1152", true)]
+    [DataRow("gfx1153", true)]
+    [DataRow("gfx1300", true)]
+    [DataRow("gfx1100", true)]
+    [DataRow("gfx1201", true)]
+    [DataRow("gfx1030", false)]
+    [DataRow("gfx908", false)]
+    [DataRow("gfx909", false)]
+    public void RocmSupport_SupportsAotritonExperimental_MatchesModernTargets(string gfxArch, bool expected)
+    {
+        Assert.AreEqual(expected, RocmSupport.SupportsAotritonExperimental(gfxArch));
+    }
+
+    [DataTestMethod]
+    [DataRow("gfx1100", true)]
+    [DataRow("gfx1152", true)]
+    [DataRow("gfx1153", true)]
+    [DataRow("gfx942", true)]
+    [DataRow("gfx1010", true)]
+    [DataRow("gfx906", false)]
+    [DataRow("gfx1300", false)]
+    [DataRow("gfx1250", false)]
+    [DataRow(null, false)]
+    public void RocmSupport_IsPublishedOnAmdStableFeed_RequiresKnownArchitecture(
+        string? gfxArch,
+        bool expected
+    )
+    {
+        Assert.AreEqual(expected, RocmSupport.IsPublishedOnAmdStableFeed(gfxArch));
     }
 
     [TestMethod]
@@ -169,11 +246,15 @@ public class RocmPackageHelperTests
     [DataRow("gfx950", false)]
     [DataRow("gfx1030", true)]
     [DataRow("gfx1100", false)]
+    [DataRow("gfx1152", false)]
+    [DataRow("gfx1153", false)]
     [DataRow("gfx1201", false)]
+    [DataRow("gfx1250", false)]
+    [DataRow("gfx1300", false)]
     public void RocmSupport_PreferMathSdpaFallback_MatchesAotritonImageList(string arch, bool expectFallback)
     {
-        // AOTriton ships images for gfx90a, gfx942, gfx950, gfx11xx and gfx120x. Everything else has no
-        // fused SDPA kernels and must be forced onto the math backend.
+        // AOTriton ships images for CDNA2+ and modern RDNA targets. Everything else has no fused
+        // SDPA kernels and must be forced onto the math backend.
         Assert.AreEqual(expectFallback, RocmSupport.PreferMathSdpaFallback(arch));
     }
 

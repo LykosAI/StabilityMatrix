@@ -1,4 +1,5 @@
-﻿using System.Text.RegularExpressions;
+﻿using System.Globalization;
+using System.Text.RegularExpressions;
 using StabilityMatrix.Core.Helper.HardwareInfo;
 
 namespace StabilityMatrix.Core.Models.Rocm;
@@ -12,13 +13,8 @@ public static partial class RocmSupport
     public const string StableMultiArchPythonPackageIndexUrl = "https://stable.repo.amd.com/rocm/whl-next/";
     public const string NightlyMultiArchPythonPackageIndexUrl = "https://nightly.repo.amd.com/rocm/whl-next/";
 
-    // Used to exclude modern gfxarches from AOTriton activation EnVar as AOTriton does not currently support them.
-    // This is a temporary measure until AOTriton adds support for these architectures.
-    private static readonly HashSet<string> AotritonExperimentalExcludedArchitectures =
-    [
-        "gfx1152",
-        "gfx1153",
-    ];
+    // Targets confirmed to have no usable AOTriton image. Add a target here until its kernels ship.
+    private static readonly HashSet<string> AotritonExperimentalExcludedArchitectures = [];
 
     /// <summary>
     /// System-level ROCm/HIP SDK variables that conflict with the self-contained pip ROCm SDK the
@@ -49,9 +45,14 @@ public static partial class RocmSupport
 
     public static bool IsModernArchitecture(string? gfxArch)
     {
-        return gfxArch?.StartsWith("gfx110", StringComparison.OrdinalIgnoreCase) == true
-            || gfxArch?.StartsWith("gfx115", StringComparison.OrdinalIgnoreCase) == true
-            || gfxArch?.StartsWith("gfx120", StringComparison.OrdinalIgnoreCase) == true;
+        var canonicalArch = TryGetCanonicalArchitecture(gfxArch);
+        if (canonicalArch is null || IsWeakIntegratedArchitecture(canonicalArch))
+            return false;
+
+        if (canonicalArch is "gfx90a" or "gfx942" or "gfx950")
+            return true;
+
+        return TryParseGfxValue(canonicalArch) is >= 0x1100;
     }
 
     public static bool SupportsAotritonExperimental(string? gfxArch)
@@ -73,15 +74,14 @@ public static partial class RocmSupport
     }
 
     /// <summary>
-    /// True for targets that ship fused SDPA kernels, which on ROCm means the target has an AOTriton
-    /// image: RDNA3, RDNA3.5, RDNA4 and CDNA2 or newer. gfx908 and the GCN/RDNA1/RDNA2 targets have
-    /// no fused kernels and fall back to the math backend.
+    /// True for targets that ship fused SDPA kernels: modern architectures with an AOTriton image.
     /// </summary>
     public static bool SupportsFusedSdpa(string? gfxArch)
     {
         var canonicalArch = TryGetCanonicalArchitecture(gfxArch);
         return canonicalArch is not null
-            && (IsModernArchitecture(canonicalArch) || canonicalArch is "gfx90a" or "gfx942" or "gfx950");
+            && IsModernArchitecture(canonicalArch)
+            && !AotritonExperimentalExcludedArchitectures.Contains(canonicalArch);
     }
 
     /// <summary>
@@ -98,15 +98,17 @@ public static partial class RocmSupport
     }
 
     /// <summary>
-    /// True for targets AMD publishes device code for on its stable feed. The stable feed carries
-    /// gfx908 and newer, so Vega resolves through the nightly feed instead, and an architecture the
-    /// helper could not resolve is not claimed to be published.
+    /// True for known targets AMD publishes device code for on its stable feed. The stable feed
+    /// carries gfx908 and newer, so Vega resolves through the nightly feed instead, and an
+    /// architecture this build does not know is not claimed to be published.
     /// </summary>
     public static bool IsPublishedOnAmdStableFeed(string? gfxArch)
     {
         var canonicalArch = TryGetCanonicalArchitecture(gfxArch);
 
-        return canonicalArch is not null && !UsesNightlyMultiArchPythonPackageIndex(canonicalArch);
+        return canonicalArch is not null
+            && IsKnownArchitecture(canonicalArch)
+            && !UsesNightlyMultiArchPythonPackageIndex(canonicalArch);
     }
 
     /// <summary>
@@ -125,6 +127,18 @@ public static partial class RocmSupport
 
     [GeneratedRegex(@"^gfx[0-9a-f]{3,4}$")]
     private static partial Regex GfxArchPattern();
+
+    private static int? TryParseGfxValue(string canonicalArch)
+    {
+        return int.TryParse(
+            canonicalArch.AsSpan(3),
+            NumberStyles.HexNumber,
+            CultureInfo.InvariantCulture,
+            out var value
+        )
+            ? value
+            : null;
+    }
 
     /// <summary>
     /// Integrated GPUs AMD never shipped a usable ROCm path for: the Vega iGPUs and the two-compute-unit

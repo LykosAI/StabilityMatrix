@@ -1,5 +1,4 @@
-﻿using System.Text.Json;
-using StabilityMatrix.Core.Helper;
+﻿using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.HardwareInfo;
 using StabilityMatrix.Core.Models.Packages;
 using StabilityMatrix.Core.Models.Rocm;
@@ -109,38 +108,6 @@ public class RocmPackageHelperTests
         var isUsable = RocmPackageHelper.IsUsableRocmTorchBuild(version: "test-version", hipVersion: null);
 
         Assert.IsFalse(isUsable);
-    }
-
-    [TestMethod]
-    public void TryExtractJsonObject_ReturnsJson_WhenOutputContainsDiagnosticPrefix()
-    {
-        const string output =
-            "warning: ROCm topology probe emitted diagnostic output"
-            + "\nwarning: continuing with torch verification"
-            + "\n{\"version\": \"test-version\", \"hip\": \"test-hip-version\", \"cuda\": false}";
-
-        var json = RocmPackageHelper.TryExtractJsonObject(output);
-
-        Assert.IsNotNull(json);
-
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-
-        Assert.AreEqual("test-version", root.GetProperty("version").GetString());
-        Assert.AreEqual("test-hip-version", root.GetProperty("hip").GetString());
-        Assert.IsFalse(root.GetProperty("cuda").GetBoolean());
-    }
-
-    [TestMethod]
-    public void TryExtractJsonObject_ReturnsNull_WhenOutputContainsNoJson()
-    {
-        const string output =
-            "warning: ROCm topology probe emitted diagnostic output\n"
-            + "warning: no JSON payload was produced";
-
-        var json = RocmPackageHelper.TryExtractJsonObject(output);
-
-        Assert.IsNull(json);
     }
 
     [TestMethod]

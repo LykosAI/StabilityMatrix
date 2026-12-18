@@ -1,5 +1,4 @@
-﻿using System.Text.Json;
-using Injectio.Attributes;
+﻿using Injectio.Attributes;
 using NLog;
 using StabilityMatrix.Core.Exceptions;
 using StabilityMatrix.Core.Helper;
@@ -1054,40 +1053,31 @@ public class RocmPackageHelper : IRocmPackageHelper
         );
     }
 
-    private const string RocmTorchVerificationWarningMessage =
-        "WARNING: {0}: torch and torchvision did not import correctly after the installation finished. The"
-        + " installation has completed and the package remains launchable, but it will most likely fail when"
-        + " started. The ROCm wheels come from AMD's ROCm index or from PyTorch's own index rather than from"
-        + " this application, so a published wheel set that does not match this machine is the usual cause."
-        + " This may be due to an upstream change that may need to be investigated and updated for in"
-        + " Stability Matrix. Please report this to the Stability Matrix developers, on GitHub at"
-        + " https://github.com/LykosAI/StabilityMatrix/issues or on Discord, and include the install output"
-        + " above.";
+    private const string RocmTorchVerificationScript = """
+        import torch
+        import torchvision
 
-    /// <inheritdoc />
-    public async Task VerifyInstalledRocmTorchAsync(
-        IPyVenvRunner venvRunner,
-        string packageName,
-        Action<ProcessOutput>? onConsoleOutput = null,
-        CancellationToken cancellationToken = default
-    )
-    {
-        try
-        {
-            await VerifyRocmTorchInstallAsync(venvRunner, onConsoleOutput, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            throw new InvalidOperationException(
-                $"{string.Format(RocmTorchVerificationWarningMessage, packageName)} ({exception.Message})",
-                exception
-            );
-        }
-    }
+        boxes = torch.tensor([[0.0, 0.0, 10.0, 10.0]])
+        scores = torch.tensor([0.9])
+        torchvision.ops.nms(boxes, scores, 0.5)
+
+        if not torch.version.hip and 'rocm' not in torch.__version__.lower():
+            raise RuntimeError(f'torch {torch.__version__} is not a ROCm build')
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                f'torch {torch.__version__} (hip {torch.version.hip}) reported no usable GPU'
+            )
+
+        print(
+            f'Torch verification: version={torch.__version__}, '
+            f'torchvision={torchvision.__version__}, '
+            f'hip={torch.version.hip}, cuda={torch.cuda.is_available()}'
+        )
+        """;
 
     /// <summary>
-    /// Verifies that the installed torch build still reports usable ROCm metadata after helper-managed installs complete.
+    /// Verifies that the installed torch and torchvision pair imports, runs a compiled torchvision op, and
+    /// can use the GPU after a helper-managed install.
     /// </summary>
     private static async Task VerifyRocmTorchInstallAsync(
         IPyVenvRunner venvRunner,
@@ -1097,103 +1087,24 @@ public class RocmPackageHelper : IRocmPackageHelper
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var torchInfo = await venvRunner.PipShow("torch").ConfigureAwait(false);
-        if (torchInfo is null)
-        {
-            throw new InvalidOperationException("torch was not installed after ROCm setup.");
-        }
+        var result = await venvRunner.Run($"-c \"{RocmTorchVerificationScript}\"").ConfigureAwait(false);
 
-        var verificationResult = await venvRunner
-            .Run(
-                "-c \"import json, torch, torchvision; boxes = torch.tensor([[0.0, 0.0, 10.0, 10.0]]); scores = torch.tensor([0.9]); torchvision.ops.nms(boxes, scores, 0.5); print(json.dumps({'version': torch.__version__, 'torchvision': torchvision.__version__, 'hip': torch.version.hip, 'cuda': torch.cuda.is_available(), 'torchvision_ops': True}))\""
-            )
-            .ConfigureAwait(false);
+        var output = (result.StandardOutput ?? string.Empty).Trim();
+        var error = (result.StandardError ?? string.Empty).Trim();
 
-        var verificationOutput = (verificationResult.StandardOutput ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(verificationOutput))
+        if (result.ExitCode != 0)
         {
-            var verificationError = (verificationResult.StandardError ?? string.Empty).Trim();
+            var details = string.IsNullOrWhiteSpace(error) ? output : error;
             throw new InvalidOperationException(
-                string.IsNullOrWhiteSpace(verificationError)
-                    ? "Torch verification produced no output."
-                    : $"Torch verification produced no output. Standard error: {verificationError}"
+                string.IsNullOrWhiteSpace(details)
+                    ? $"Torch verification exited with code {result.ExitCode}."
+                    : $"Torch verification failed: {details}"
             );
         }
 
-        var verificationJson = TryExtractJsonObject(verificationOutput);
-        if (string.IsNullOrWhiteSpace(verificationJson))
+        if (!string.IsNullOrWhiteSpace(output))
         {
-            throw new InvalidOperationException(
-                $"Unexpected torch verification output: {verificationOutput}"
-            );
-        }
-
-        JsonDocument verificationDocument;
-        try
-        {
-            verificationDocument = JsonDocument.Parse(verificationJson);
-        }
-        catch (Exception exception)
-        {
-            throw new InvalidOperationException(
-                $"Unexpected torch verification output: {verificationOutput}",
-                exception
-            );
-        }
-
-        using (verificationDocument)
-        {
-            var root = verificationDocument.RootElement;
-            var version = root.TryGetProperty("version", out var versionElement)
-                ? versionElement.GetString()
-                : null;
-            var torchvisionVersion = root.TryGetProperty("torchvision", out var torchvisionElement)
-                ? torchvisionElement.GetString()
-                : null;
-            var hipVersion = root.TryGetProperty("hip", out var hipElement) ? hipElement.GetString() : null;
-            var cudaAvailable = root.TryGetProperty("cuda", out var cudaElement) && cudaElement.GetBoolean();
-
-            if (!IsUsableRocmTorchBuild(version, hipVersion))
-            {
-                throw new InvalidOperationException(
-                    $"Installed torch is not a usable ROCm build. Verification output: {verificationOutput}"
-                );
-            }
-
-            // A torchvision whose requirement is missing or loose only fails when used, so the probe ran a
-            // compiled op and this is where that surfaces as an install failure.
-            if (string.IsNullOrWhiteSpace(torchvisionVersion))
-            {
-                throw new InvalidOperationException(
-                    $"Installed torchvision could not be imported. Verification output: {verificationOutput}"
-                );
-            }
-
-            // Importing can succeed while the compiled extension is unusable.
-            var torchvisionOps =
-                root.TryGetProperty("torchvision_ops", out var opsElement) && opsElement.GetBoolean();
-
-            if (!torchvisionOps)
-            {
-                throw new InvalidOperationException(
-                    $"Installed torchvision compiled ops could not run. Verification output: {verificationOutput}"
-                );
-            }
-
-            if (!cudaAvailable)
-            {
-                onConsoleOutput?.Invoke(
-                    ProcessOutput.FromStdErrLine(
-                        $"Torch verification warning: installed ROCm torch build reported cuda={cudaAvailable}; continuing because ROCm metadata was detected (version={version}, hip={hipVersion})."
-                    )
-                );
-            }
-
-            onConsoleOutput?.Invoke(
-                ProcessOutput.FromStdOutLine(
-                    $"Torch verification: version={version}, torchvision={torchvisionVersion}, hip={hipVersion}, cuda={cudaAvailable}"
-                )
-            );
+            onConsoleOutput?.Invoke(ProcessOutput.FromStdOutLine(output));
         }
     }
 
@@ -1309,29 +1220,6 @@ public class RocmPackageHelper : IRocmPackageHelper
         }
 
         return new SdkDevelSelection(availableVersions[0], false);
-    }
-
-    internal static string? TryExtractJsonObject(string output)
-    {
-        if (string.IsNullOrWhiteSpace(output))
-            return null;
-
-        var trimmedOutput = output.Trim();
-
-        for (var index = 0; index < trimmedOutput.Length; index++)
-        {
-            if (trimmedOutput[index] != '{')
-                continue;
-
-            try
-            {
-                using var document = JsonDocument.Parse(trimmedOutput[index..]);
-                return document.RootElement.GetRawText();
-            }
-            catch (JsonException) { }
-        }
-
-        return null;
     }
 
     /// <summary>

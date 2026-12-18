@@ -163,29 +163,6 @@ public class OneTrainer(
         }
 
         await venvRunner.PipInstall(pipArgs, onConsoleOutput).ConfigureAwait(false);
-
-        if (torchVersion == TorchIndex.Rocm)
-        {
-            progress?.Report(new ProgressReport(-1f, "Verifying ROCm torch...", isIndeterminate: true));
-
-            try
-            {
-                await rocmPackageHelper
-                    .VerifyInstalledRocmTorchAsync(
-                        venvRunner,
-                        DisplayName,
-                        onConsoleOutput,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
-            }
-            catch (InvalidOperationException exception)
-            {
-                // Reported, not thrown: a wheel pair that does not import is recoverable by hand, and aborting
-                // would leave the package unregistered and unlaunchable.
-                onConsoleOutput?.Invoke(ProcessOutput.FromStdErrLine(exception.Message));
-            }
-        }
     }
 
     public override async Task RunPackage(

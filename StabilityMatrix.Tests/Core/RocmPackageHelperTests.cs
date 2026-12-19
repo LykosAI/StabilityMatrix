@@ -1,9 +1,11 @@
-﻿using StabilityMatrix.Core.Helper;
+﻿using NSubstitute;
+using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.HardwareInfo;
 using StabilityMatrix.Core.Models.Packages;
 using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
 using StabilityMatrix.Core.Python;
+using StabilityMatrix.Core.Services;
 using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Tests.Core;
@@ -18,6 +20,31 @@ public class RocmPackageHelperTests
     public void IsUsableRocmTorchBuild_ChecksRocmMetadata(string? version, string? hipVersion, bool expected)
     {
         Assert.AreEqual(expected, RocmPackageHelper.IsUsableRocmTorchBuild(version, hipVersion));
+    }
+
+    [TestMethod]
+    public async Task EnsureRocmSdkDevelAsync_UsesTheSuppliedTargetIndex()
+    {
+        const string indexUrl = "https://nightly.example/rocm/whl-next/";
+        var venv = Substitute.For<IPyVenvRunner>();
+        venv.PipShow("torch").Returns(new PipShowResult { Name = "torch", Version = "2.14.0+rocm10.1.0" });
+        venv.PipShow("rocm-sdk-devel").Returns((PipShowResult?)null);
+        venv.PipIndex("rocm-sdk-devel", indexUrl)
+            .Returns(new PipIndexResult { AvailableVersions = ["10.1.0"] });
+        var helper = new RocmPackageHelper(Substitute.For<ISettingsManager>());
+
+        await helper.EnsureRocmSdkDevelAsync(
+            venv,
+            target: new RocmInstallTarget
+            {
+                IndexKind = RocmIndexKind.AmdNightly,
+                IndexUrl = indexUrl,
+                SupportsDeviceExtras = true,
+                SupportsSdkDevel = true,
+            }
+        );
+
+        await venv.Received(1).PipIndex("rocm-sdk-devel", indexUrl, false);
     }
 
     [TestMethod]

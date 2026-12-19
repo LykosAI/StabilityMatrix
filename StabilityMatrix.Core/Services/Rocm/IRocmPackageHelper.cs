@@ -37,12 +37,14 @@ public interface IRocmPackageHelper
     /// <summary>
     /// Ensures a usable ROCm SDK devel package is installed from the ROCm index,
     /// preferring the same build date token as the installed torch build and falling back to the latest available build.
+    /// When <paramref name="target"/> is supplied, its index is used instead of resolving one from machine state.
     /// </summary>
     Task EnsureRocmSdkDevelAsync(
         IPyVenvRunner venvRunner,
         IProgress<ProgressReport>? progress = null,
         Action<ProcessOutput>? onConsoleOutput = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        RocmInstallTarget? target = null
     );
 
     /// <summary>

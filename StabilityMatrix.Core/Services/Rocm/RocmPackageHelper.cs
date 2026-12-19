@@ -170,23 +170,23 @@ public class RocmPackageHelper : IRocmPackageHelper
         IPyVenvRunner venvRunner,
         IProgress<ProgressReport>? progress = null,
         Action<ProcessOutput>? onConsoleOutput = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        RocmInstallTarget? target = null
     )
     {
-        var state = MachineState;
-        var target = RocmSupport.ResolveTarget(state.RuntimeGfxArch);
+        var installTarget = target ?? RocmSupport.ResolveTarget(MachineState.RuntimeGfxArch);
 
-        if (!target.SupportsSdkDevel)
+        if (!installTarget.SupportsSdkDevel)
         {
             Logger.Info(
                 "The {IndexKind} index does not publish {Package}; skipping the SDK devel step.",
-                target.IndexKind,
+                installTarget.IndexKind,
                 RocmSdkDevelPackageName
             );
             return;
         }
 
-        var indexUrl = target.IndexUrl;
+        var indexUrl = installTarget.IndexUrl;
 
         var torchInfo = await venvRunner.PipShow("torch").ConfigureAwait(false);
         if (torchInfo is null)
@@ -414,7 +414,7 @@ public class RocmPackageHelper : IRocmPackageHelper
         // headers and libraries come from a different ROCm line than the runtime loading them.
         if (await venvRunner.PipShow(RocmSdkDevelPackageName).ConfigureAwait(false) is not null)
         {
-            await EnsureRocmSdkDevelAsync(venvRunner, progress, onConsoleOutput, cancellationToken)
+            await EnsureRocmSdkDevelAsync(venvRunner, progress, onConsoleOutput, cancellationToken, target)
                 .ConfigureAwait(false);
         }
     }
@@ -939,8 +939,7 @@ public class RocmPackageHelper : IRocmPackageHelper
                     .Where(version => !string.IsNullOrWhiteSpace(version))
                     .Where(version =>
                         usesNightlyIndex || !RocmTorchVersionResolver.IsDevelopmentRelease(version)
-                    )
-                    .Take(TorchPinCount);
+                    );
 
                 // One candidate per torch release: the same minor is published for several runtimes, and a pair
                 // is only counted once one of them has a torchvision.
@@ -948,6 +947,11 @@ public class RocmPackageHelper : IRocmPackageHelper
 
                 foreach (var torchVersion in torchVersions)
                 {
+                    if (candidates.Count >= TorchPinCount)
+                    {
+                        break;
+                    }
+
                     var pair = RocmTorchVersionResolver.SelectPairForTorch(
                         torchVersion,
                         torchvisionIndex?.AvailableVersions,

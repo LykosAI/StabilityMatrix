@@ -305,13 +305,28 @@ public class RocmPackageHelper : IRocmPackageHelper
             }
         }
 
+        var installedNames = installed
+            .Select(entry => entry.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var missingNames = new[] { "torch", "torchvision" }
+            .Where(name => !installedNames.Contains(name))
+            .ToList();
+
+        if (missingNames.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"ROCm setup could not be completed because {string.Join(", ", missingNames)} was not found after installation. "
+                    + "Retry the package install, and attach the console output to a bug report if this repeats."
+            );
+        }
+
         return BuildRocmConstrainedInstallConfig(profile, target.IndexUrl, installed);
     }
 
     /// <summary>
-    /// Pins the already-installed torch trio into the profile's install config and adds the ROCm index as
-    /// an extra index. The pins carry the local label, which a PyPI wheel of the same public version
-    /// cannot satisfy, so a requirement that depends on torch resolves to the ROCm build instead of
+    /// Pins the already-installed torch trio into the profile's install config and always adds the ROCm
+    /// index as an extra index. The pins carry the local label, which a PyPI wheel of the same public
+    /// version cannot satisfy, so a requirement that depends on torch resolves to the ROCm build instead of
     /// pulling the CUDA build and its nvidia-* stack.
     /// </summary>
     internal static PipInstallConfig BuildRocmConstrainedInstallConfig(
@@ -321,13 +336,9 @@ public class RocmPackageHelper : IRocmPackageHelper
     )
     {
         var extraArgs = profile.InstallConfig.ExtraPipArgs.ToList();
-
-        if (installedTorchPackages.Count > 0)
-        {
-            extraArgs.Add("--extra-index-url");
-            extraArgs.Add(indexUrl);
-            extraArgs.AddRange(installedTorchPackages.Select(entry => $"{entry.Name}=={entry.Version}"));
-        }
+        extraArgs.Add("--extra-index-url");
+        extraArgs.Add(indexUrl);
+        extraArgs.AddRange(installedTorchPackages.Select(entry => $"{entry.Name}=={entry.Version}"));
 
         return profile.InstallConfig with
         {

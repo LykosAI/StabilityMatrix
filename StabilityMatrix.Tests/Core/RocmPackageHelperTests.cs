@@ -48,6 +48,94 @@ public class RocmPackageHelperTests
     }
 
     [TestMethod]
+    public void BuildRocmConstrainedInstallConfig_PinsInstalledTorchPackagesAndAddsIndex()
+    {
+        const string rocmIndex = "https://stable.repo.amd.com/rocm/whl-next/";
+        var profile = new RocmPackageProfile
+        {
+            InstallConfig = new PipInstallConfig
+            {
+                RequirementsFilePaths = ["requirements.txt"],
+                ExtraPipArgs = ["--extra-index-url", "https://pypi.example/simple"],
+                PostInstallPipArgs = ["typing-extensions>=4.15.0"],
+                UpgradePackages = true,
+            },
+        };
+
+        var config = RocmPackageHelper.BuildRocmConstrainedInstallConfig(
+            profile,
+            rocmIndex,
+            [
+                ("torch", "2.15.0+rocm10.2.0"),
+                ("torchvision", "0.29.2+rocm10.2.0"),
+                ("torchaudio", "2.15.0+rocm10.2.0"),
+            ]
+        );
+
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "--extra-index-url",
+                "https://pypi.example/simple",
+                "--extra-index-url",
+                rocmIndex,
+                "torch==2.15.0+rocm10.2.0",
+                "torchvision==0.29.2+rocm10.2.0",
+                "torchaudio==2.15.0+rocm10.2.0",
+            },
+            config.ExtraPipArgs.ToList()
+        );
+        Assert.IsTrue(config.SkipTorchInstall);
+        CollectionAssert.AreEqual(new[] { "requirements.txt" }, config.RequirementsFilePaths.ToList());
+        CollectionAssert.AreEqual(new[] { "typing-extensions>=4.15.0" }, config.PostInstallPipArgs.ToList());
+        Assert.IsTrue(config.UpgradePackages);
+    }
+
+    [TestMethod]
+    public void BuildRocmConstrainedInstallConfig_PinsOnlyAvailablePackages()
+    {
+        const string rocmIndex = "https://stable.repo.amd.com/rocm/whl-next/";
+
+        var config = RocmPackageHelper.BuildRocmConstrainedInstallConfig(
+            new RocmPackageProfile(),
+            rocmIndex,
+            [("torch", "2.15.0+rocm10.2.0"), ("torchvision", "0.29.2+rocm10.2.0")]
+        );
+
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "--extra-index-url",
+                rocmIndex,
+                "torch==2.15.0+rocm10.2.0",
+                "torchvision==0.29.2+rocm10.2.0",
+            },
+            config.ExtraPipArgs.ToList()
+        );
+    }
+
+    [TestMethod]
+    public void BuildRocmConstrainedInstallConfig_AddsIndexWhenNoPackagesAreInstalled()
+    {
+        const string rocmIndex = "https://stable.repo.amd.com/rocm/whl-next/";
+        var profile = new RocmPackageProfile
+        {
+            InstallConfig = new PipInstallConfig
+            {
+                ExtraPipArgs = ["--extra-index-url", "https://pypi.example/simple"],
+            },
+        };
+
+        var config = RocmPackageHelper.BuildRocmConstrainedInstallConfig(profile, rocmIndex, []);
+
+        CollectionAssert.AreEqual(
+            new[] { "--extra-index-url", "https://pypi.example/simple", "--extra-index-url", rocmIndex },
+            config.ExtraPipArgs.ToList()
+        );
+        Assert.IsTrue(config.SkipTorchInstall);
+    }
+
+    [TestMethod]
     public void BuildRocmTorchArgs_PinsTorchAndTorchvisionWithDeviceExtras()
     {
         var args = RocmPackageHelper.BuildRocmTorchArgs(

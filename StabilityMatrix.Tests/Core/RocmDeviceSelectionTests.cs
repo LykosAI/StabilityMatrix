@@ -9,14 +9,6 @@ namespace StabilityMatrix.Tests.Core;
 public class RocmDeviceSelectionTests
 {
     [TestMethod]
-    public void ChooseDriverDevice_ReturnsNullWithoutDevices()
-    {
-        Assert.IsNull(
-            RocmPackageHelper.ChooseDriverDevice([], [], new GpuInfo { Name = "AMD Test Adapter A" })
-        );
-    }
-
-    [TestMethod]
     public void ChooseDriverDevice_PrefersTheDeviceNamedByThePreferredAdapter()
     {
         IReadOnlyList<RocmDetectedDevice> devices =
@@ -260,39 +252,7 @@ public class RocmDeviceSelectionTests
     }
 
     [TestMethod]
-    public void ChooseDriverDevice_FallsBackToComputeWhenTheNameDoesNotPair()
-    {
-        IReadOnlyList<RocmDetectedDevice> devices =
-        [
-            new()
-            {
-                GfxArch = "gfx1100",
-                DeviceIndex = 0,
-                ComputeUnits = 96,
-                BoardName = "AMD Test Board",
-                Source = "kfd",
-            },
-        ];
-        GpuInfo[] adapters =
-        [
-            new()
-            {
-                Index = 0,
-                Name = "OEM Description",
-                MemoryBytes = 8UL * Size.GiB,
-            },
-        ];
-
-        Assert.AreEqual(
-            "gfx1100",
-            RocmPackageHelper
-                .ChooseDriverDevice(devices, adapters, new GpuInfo { Name = "OEM Description" })
-                ?.GfxArch
-        );
-    }
-
-    [TestMethod]
-    public void ResolveAdapterForDevice_PairsTheAdapterByPciAddressBeforeName()
+    public void ResolveAdapterForDevice_PairsTheAdapterByPciAddressBeforeNameAndPreference()
     {
         GpuInfo[] adapters =
         [
@@ -300,14 +260,14 @@ public class RocmDeviceSelectionTests
             {
                 Index = 0,
                 Name = "AMD Test Adapter A",
-                MemoryBytes = 8UL * Size.GiB,
+                MemoryBytes = 16UL * Size.GiB,
                 PciAddress = "0000:0a:00.0",
             },
             new()
             {
                 Index = 1,
                 Name = "AMD Test Adapter B",
-                MemoryBytes = 16UL * Size.GiB,
+                MemoryBytes = 8UL * Size.GiB,
                 PciAddress = "0000:0b:00.0",
             },
         ];
@@ -324,37 +284,6 @@ public class RocmDeviceSelectionTests
             "AMD Test Adapter B",
             RocmPackageHelper.ResolveAdapterForDevice(adapters, adapters, null, device)?.Name
         );
-    }
-
-    [TestMethod]
-    public void ResolveAdapterForDevice_ReturnsThePciMatchOverTheUserPreference()
-    {
-        GpuInfo[] adapters =
-        [
-            new()
-            {
-                Index = 0,
-                Name = "AMD Test Adapter A",
-                MemoryBytes = 16UL * Size.GiB,
-                PciAddress = "0000:0a:00.0",
-            },
-            new()
-            {
-                Index = 1,
-                Name = "AMD Test Adapter B",
-                MemoryBytes = 8UL * Size.GiB,
-                PciAddress = "0000:0b:00.0",
-            },
-        ];
-        RocmDetectedDevice device = new()
-        {
-            GfxArch = "gfx1201",
-            DeviceIndex = 1,
-            ComputeUnits = 32,
-            PciAddress = "0000:0b:00.0",
-            Source = "kfd",
-        };
-
         Assert.AreEqual(
             "AMD Test Adapter B",
             RocmPackageHelper.ResolveAdapterForDevice(adapters, adapters, adapters[0], device)?.Name

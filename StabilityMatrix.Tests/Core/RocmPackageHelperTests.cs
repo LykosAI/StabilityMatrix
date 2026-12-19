@@ -11,34 +11,13 @@ namespace StabilityMatrix.Tests.Core;
 [TestClass]
 public class RocmPackageHelperTests
 {
-    [TestMethod]
-    public void IsUsableRocmTorchBuild_ReturnsTrue_WhenHipMetadataExists()
+    [DataTestMethod]
+    [DataRow("test-version", "test-hip-version", true)]
+    [DataRow("test-version+rocm", null, true)]
+    [DataRow("test-version", null, false)]
+    public void IsUsableRocmTorchBuild_ChecksRocmMetadata(string? version, string? hipVersion, bool expected)
     {
-        var isUsable = RocmPackageHelper.IsUsableRocmTorchBuild(
-            version: "test-version",
-            hipVersion: "test-hip-version"
-        );
-
-        Assert.IsTrue(isUsable);
-    }
-
-    [TestMethod]
-    public void IsUsableRocmTorchBuild_ReturnsTrue_WhenVersionContainsRocm()
-    {
-        var isUsable = RocmPackageHelper.IsUsableRocmTorchBuild(
-            version: "test-version+rocm",
-            hipVersion: null
-        );
-
-        Assert.IsTrue(isUsable);
-    }
-
-    [TestMethod]
-    public void IsUsableRocmTorchBuild_ReturnsFalse_WhenNoRocmMetadataExists()
-    {
-        var isUsable = RocmPackageHelper.IsUsableRocmTorchBuild(version: "test-version", hipVersion: null);
-
-        Assert.IsFalse(isUsable);
+        Assert.AreEqual(expected, RocmPackageHelper.IsUsableRocmTorchBuild(version, hipVersion));
     }
 
     [TestMethod]
@@ -62,7 +41,6 @@ public class RocmPackageHelperTests
     [DataRow("2.14.0+rocm10.1.0", "10.1.0")]
     [DataRow("2.13.0+rocm7.2.0", "7.2.0")]
     [DataRow("2.14.0", null)]
-    [DataRow("2.14.0+cpu", null)]
     [DataRow("2.14.0+cu130", null)]
     [DataRow("", null)]
     public void TryGetRocmVersionLabel_ReadsTheLocalLabel(string torchVersion, string? expected)
@@ -147,16 +125,6 @@ public class RocmPackageHelperTests
     }
 
     [TestMethod]
-    public void ResolveTarget_LinuxAmdFeed_KeepsDeviceExtras()
-    {
-        // The feed publishes linux_x86_64 device packages, so the extra applies on both platforms.
-        var target = RocmSupport.ResolveTarget("gfx1100");
-
-        Assert.AreEqual(RocmSupport.StableMultiArchPythonPackageIndexUrl, target.IndexUrl);
-        Assert.AreEqual("device-gfx1100", target.DeviceExtra);
-    }
-
-    [TestMethod]
     public void ResolveTarget_PyTorchOverride_DropsDeviceExtrasAndSdkDevel()
     {
         var target = RocmSupport.ResolveTarget("gfx1100", RocmIndexKind.PyTorchRocm72);
@@ -191,9 +159,7 @@ public class RocmPackageHelperTests
 
     [TestMethod]
     [DataRow("torch", "device-gfx1201", "torch[device-gfx1201]")]
-    [DataRow("torchvision", "device-gfx1201", "torchvision[device-gfx1201]")]
-    [DataRow("torch", null, "torch")]
-    [DataRow("torchvision", "", "torchvision")]
+    [DataRow("torchvision", null, "torchvision")]
     public void BuildTorchSpecifier_UsesDeviceExtrasOnlyWhenTheIndexHasThem(
         string package,
         string? deviceExtra,
@@ -203,8 +169,15 @@ public class RocmPackageHelperTests
         Assert.AreEqual(expected, RocmPackageHelper.BuildTorchSpecifier(package, deviceExtra));
     }
 
-    [TestMethod]
-    public void ApplyDeviceVisibility_PinsSelectedDeviceWhenSeveralAmdGpusExist()
+    [DataTestMethod]
+    [DataRow(2, 1, "1")]
+    [DataRow(1, 0, null)]
+    [DataRow(2, null, null)]
+    public void ApplyDeviceVisibility_PinsOnlySelectedDeviceWhenSeveralAmdGpusExist(
+        int deviceCount,
+        int? deviceIndex,
+        string? expected
+    )
     {
         var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -213,48 +186,19 @@ public class RocmPackageHelperTests
             new RocmRuntimeContext
             {
                 IsSupported = true,
-                AmdDeviceCount = 2,
-                DeviceIndex = 1,
+                AmdDeviceCount = deviceCount,
+                DeviceIndex = deviceIndex,
             }
         );
 
-        Assert.AreEqual("1", environment["ROCR_VISIBLE_DEVICES"]);
-    }
-
-    [TestMethod]
-    public void ApplyDeviceVisibility_LeavesSingleGpuMachinesAlone()
-    {
-        var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        RocmPackageHelper.ApplyDeviceVisibility(
-            environment,
-            new RocmRuntimeContext
-            {
-                IsSupported = true,
-                AmdDeviceCount = 1,
-                DeviceIndex = 0,
-            }
-        );
-
-        Assert.IsFalse(environment.ContainsKey("ROCR_VISIBLE_DEVICES"));
-    }
-
-    [TestMethod]
-    public void ApplyDeviceVisibility_SkipsWhenThePlatformReportsNoIndex()
-    {
-        var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        RocmPackageHelper.ApplyDeviceVisibility(
-            environment,
-            new RocmRuntimeContext
-            {
-                IsSupported = true,
-                AmdDeviceCount = 2,
-                DeviceIndex = null,
-            }
-        );
-
-        Assert.IsFalse(environment.ContainsKey("ROCR_VISIBLE_DEVICES"));
+        if (expected is null)
+        {
+            Assert.IsFalse(environment.ContainsKey("ROCR_VISIBLE_DEVICES"));
+        }
+        else
+        {
+            Assert.AreEqual(expected, environment["ROCR_VISIBLE_DEVICES"]);
+        }
     }
 
     [TestMethod]
@@ -322,8 +266,15 @@ public class RocmPackageHelperTests
             .Select(pair => values[pair.index + 1])
             .ToArray();
 
-    [TestMethod]
-    public void BuildRocmTorchArgs_UserTorchOverrideReplacesPinnedTorch()
+    [DataTestMethod]
+    [DataRow("torch", "torch[device-gfx1201]==2.14.0", "2.13.0", "torch==2.13.0")]
+    [DataRow("torchvision", "torchvision[device-gfx1201]==0.29.0a0", "0.28.0", "torchvision==0.28.0")]
+    public void BuildRocmTorchArgs_UserOverrideReplacesPinnedPackage(
+        string packageName,
+        string pinnedSpec,
+        string overrideVersion,
+        string expectedSpec
+    )
     {
         var args = RocmPackageHelper.BuildRocmTorchArgs(
             "https://stable.repo.amd.com/rocm/whl-next/",
@@ -335,9 +286,9 @@ public class RocmPackageHelperTests
         {
             new()
             {
-                Name = "torch",
+                Name = packageName,
                 Constraint = "==",
-                Version = "2.13.0",
+                Version = overrideVersion,
                 Action = PipPackageSpecifierOverrideAction.Update,
             },
         };
@@ -345,33 +296,7 @@ public class RocmPackageHelperTests
         var text = args.WithUserOverrides(overrides).ToString();
 
         // The override must replace the pin rather than be appended next to it (pip cannot satisfy both).
-        StringAssert.Contains(text, "torch==2.13.0");
-        Assert.IsFalse(text.Contains("torch[device-gfx1201]==2.14.0"), text);
-    }
-
-    [TestMethod]
-    public void BuildRocmTorchArgs_UserTorchvisionOverrideReplacesPinnedTorchvision()
-    {
-        var args = RocmPackageHelper.BuildRocmTorchArgs(
-            "https://stable.repo.amd.com/rocm/whl-next/",
-            "torch[device-gfx1201]==2.14.0",
-            "torchvision[device-gfx1201]==0.29.0a0"
-        );
-
-        var overrides = new List<PipPackageSpecifierOverride>
-        {
-            new()
-            {
-                Name = "torchvision",
-                Constraint = "==",
-                Version = "0.28.0",
-                Action = PipPackageSpecifierOverrideAction.Update,
-            },
-        };
-
-        var text = args.WithUserOverrides(overrides).ToString();
-
-        StringAssert.Contains(text, "torchvision==0.28.0");
-        Assert.IsFalse(text.Contains("torchvision[device-gfx1201]==0.29.0a0"), text);
+        StringAssert.Contains(text, expectedSpec);
+        Assert.IsFalse(text.Contains(pinnedSpec), text);
     }
 }

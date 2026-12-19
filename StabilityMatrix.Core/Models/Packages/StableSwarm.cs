@@ -585,7 +585,7 @@ public class StableSwarm(
     private IReadOnlyDictionary<string, string> BuildLinkedComfyLaunchEnvironment()
     {
         var comfyPackage = settingsManager.Settings.InstalledPackages.FirstOrDefault(x =>
-            x.PackageName is nameof(ComfyUI) or "ComfyUI-Zluda"
+            x.PackageName == nameof(ComfyUI)
         );
 
         if (comfyPackage is null || !ShouldInjectLinkedComfyRocmEnvironment(comfyPackage))
@@ -612,8 +612,7 @@ public class StableSwarm(
             return false;
         }
 
-        var selectedTorchIndex = comfyPackage.PreferredTorchIndex ?? TorchIndex.Rocm;
-        return selectedTorchIndex == TorchIndex.Rocm;
+        return comfyPackage.PreferredTorchIndex == TorchIndex.Rocm;
     }
 
     private Task SetupModelFoldersConfig(DirectoryPath installDirectory)

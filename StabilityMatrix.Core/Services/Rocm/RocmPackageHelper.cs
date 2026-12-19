@@ -1030,6 +1030,7 @@ public class RocmPackageHelper : IRocmPackageHelper
     )
     {
         Exception? lastFailure = null;
+        var installed = false;
 
         foreach (var candidate in candidates)
         {
@@ -1055,28 +1056,11 @@ public class RocmPackageHelper : IRocmPackageHelper
             {
                 await venvRunner.PipInstall(torchArgs, onConsoleOutput).ConfigureAwait(false);
 
-                if (installConfig.PostTorchInstallPipArgs.Any())
-                {
-                    var postTorchInstallPipArgs = new PipInstallArgs([
-                        .. installConfig.PostTorchInstallPipArgs,
-                    ]);
-
-                    if (installedPackage.PipOverrides != null)
-                    {
-                        postTorchInstallPipArgs = postTorchInstallPipArgs.WithUserOverrides(
-                            installedPackage.PipOverrides
-                        );
-                    }
-
-                    await venvRunner
-                        .PipInstall(postTorchInstallPipArgs, onConsoleOutput)
-                        .ConfigureAwait(false);
-                }
-
                 await VerifyRocmTorchInstallAsync(venvRunner, onConsoleOutput, cancellationToken)
                     .ConfigureAwait(false);
 
-                return;
+                installed = true;
+                break;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -1097,10 +1081,27 @@ public class RocmPackageHelper : IRocmPackageHelper
             }
         }
 
-        throw new InvalidOperationException(
-            "No ROCm torch and torchvision combination could be installed and verified on this machine.",
-            lastFailure
-        );
+        if (!installed)
+        {
+            throw new InvalidOperationException(
+                "No ROCm torch and torchvision combination could be installed and verified on this machine.",
+                lastFailure
+            );
+        }
+
+        if (installConfig.PostTorchInstallPipArgs.Any())
+        {
+            var postTorchInstallPipArgs = new PipInstallArgs([.. installConfig.PostTorchInstallPipArgs]);
+
+            if (installedPackage.PipOverrides != null)
+            {
+                postTorchInstallPipArgs = postTorchInstallPipArgs.WithUserOverrides(
+                    installedPackage.PipOverrides
+                );
+            }
+
+            await venvRunner.PipInstall(postTorchInstallPipArgs, onConsoleOutput).ConfigureAwait(false);
+        }
     }
 
     private const string RocmTorchVerificationScript = """

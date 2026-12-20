@@ -37,6 +37,12 @@ public class ReforgeRocmProfile : RocmPackageProfile
     private static IReadOnlyDictionary<string, string> BuildEnvironment(RocmRuntimeContext runtimeContext)
     {
         var environment = new Dictionary<string, string>();
+
+        if (RocmSupport.IsModernArchitecture(runtimeContext.RuntimeGfxArch))
+        {
+            environment["COMFYUI_ENABLE_MIOPEN"] = "1";
+        }
+
         var target = RocmSupport.ResolveTarget(runtimeContext.RuntimeGfxArch);
 
         environment["TORCH_INDEX_URL"] = target.IndexUrl;

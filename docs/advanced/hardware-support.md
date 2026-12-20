@@ -46,9 +46,9 @@ Native ROCm is available on both Windows and Linux through Stability Matrix's RO
 - **GPUs:** AMD GPUs whose driver-reported `gfx` target has a matching device package in the official AMD ROCm repository. Stability Matrix selects ROCm as the default backend when the detected architecture is supported and either the **Default GPU** setting is set to an AMD card or the system has no NVIDIA GPU. Stability Matrix reads the `gfx` target reported by the driver and checks the official AMD ROCm repository for the matching device package before installing. Common families include:
   - **RDNA4:** `gfx120x` (e.g. RX 9070, RX 9060 families).
   - **RDNA3 / RDNA3.5:** `gfx110x` (RDNA3 desktop and mobile) and `gfx115x` (RDNA3.5 APUs such as the 890M / 8060S / Z2 Extreme families).
-  - **Older architectures:** `gfx101x` (RDNA1) and `gfx103x` (RDNA2), plus Vega/GCN5 (`gfx900`, `gfx906`).
+  - **Older architectures:** `gfx101x` (RDNA1), `gfx103x` (RDNA2), CDNA1 (`gfx908`), plus Vega/GCN5 (`gfx900`, `gfx906`).
 
-Modern architectures include RDNA3 and newer targets plus the modern Instinct targets (`gfx90a`, `gfx942`, `gfx950`); older architectures are treated as legacy and use a more conservative attention path.
+Modern architectures include RDNA3 and newer targets (including future AMD GPUs) plus the modern Instinct targets (`gfx90a`, `gfx942`, `gfx950`); older architectures are treated as legacy and use a more conservative attention path.
 
 **What Stability Matrix does automatically:**
 

@@ -28,6 +28,7 @@ public class RocmProfileTests
         );
 
         Assert.AreEqual(RocmSupport.StableMultiArchPythonPackageIndexUrl, environment["TORCH_INDEX_URL"]);
+        Assert.AreEqual("1", environment["COMFYUI_ENABLE_MIOPEN"]);
         StringAssert.Contains(
             environment["TORCH_COMMAND"],
             "--index-url https://stable.repo.amd.com/rocm/whl-next/"

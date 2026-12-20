@@ -4,6 +4,10 @@ using StabilityMatrix.Core.Models.Rocm;
 
 namespace StabilityMatrix.Tests.Core;
 
+/// <summary>
+/// Checks ROCm support helpers for architecture classification, feed capabilities, device extras, PCI addresses,
+/// and adapter name matching.
+/// </summary>
 [TestClass]
 public class RocmSupportTests
 {

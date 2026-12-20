@@ -5,6 +5,10 @@ using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Tests.Core;
 
+/// <summary>
+/// Checks ROCm adapter and device matching, including preference, PCI address, board name, memory, and
+/// compute-unit ranking.
+/// </summary>
 [TestClass]
 public class RocmDeviceSelectionTests
 {

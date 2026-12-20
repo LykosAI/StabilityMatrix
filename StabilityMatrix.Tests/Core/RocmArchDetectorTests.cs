@@ -2,6 +2,10 @@
 
 namespace StabilityMatrix.Tests.Core;
 
+/// <summary>
+/// Checks driver-based ROCm architecture detection, including KFD node parsing, gfx target decoding, and
+/// normalization.
+/// </summary>
 [TestClass]
 public class RocmArchDetectorTests
 {

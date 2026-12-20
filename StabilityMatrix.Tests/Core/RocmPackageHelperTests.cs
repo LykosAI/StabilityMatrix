@@ -10,6 +10,10 @@ using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Tests.Core;
 
+/// <summary>
+/// Checks ROCm package orchestration, including constrained torch installs, SDK devel selection, target
+/// resolution, and launch environment handling.
+/// </summary>
 [TestClass]
 public class RocmPackageHelperTests
 {

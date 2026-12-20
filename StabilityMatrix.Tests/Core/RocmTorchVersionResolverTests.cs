@@ -2,6 +2,10 @@ using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Tests.Core;
 
+/// <summary>
+/// Checks torch and torchvision candidate pairing, ROCm runtime label parsing, and stable/nightly channel
+/// rules.
+/// </summary>
 [TestClass]
 public class RocmTorchVersionResolverTests
 {

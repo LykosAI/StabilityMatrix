@@ -748,7 +748,7 @@ public class ComfyUI(
     protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
 
     protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
-        ComfyRocmProfile.Default;
+        ComfyRocmProfile.Create(pythonVersion);
 
     private RocmCompatibilityResult GetRocmCompatibility()
     {

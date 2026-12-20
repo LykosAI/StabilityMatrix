@@ -1,4 +1,5 @@
 ﻿using StabilityMatrix.Core.Models.Packages;
+using StabilityMatrix.Core.Python;
 
 namespace StabilityMatrix.Core.Models.Rocm;
 
@@ -7,12 +8,12 @@ namespace StabilityMatrix.Core.Models.Rocm;
 /// </summary>
 public class ComfyRocmProfile : RocmPackageProfile
 {
-    public ComfyRocmProfile()
+    public ComfyRocmProfile(PyVersion pythonVersion)
     {
         InstallConfig = new PipInstallConfig
         {
             RequirementsFilePaths = ["requirements.txt"],
-            ExtraPipArgs = ["numpy<2"],
+            ExtraPipArgs = pythonVersion < new PyVersion(3, 13, 0) ? ["numpy<2"] : [],
             PostInstallPipArgs = ["typing-extensions>=4.15.0"],
             UpgradePackages = true,
         };
@@ -27,5 +28,7 @@ public class ComfyRocmProfile : RocmPackageProfile
             : new Dictionary<string, string>();
     }
 
-    public static RocmPackageProfile Default { get; } = new ComfyRocmProfile();
+    public static ComfyRocmProfile Create(PyVersion pythonVersion) => new(pythonVersion);
+
+    public static ComfyRocmProfile Default { get; } = Create(PyInstallationManager.Python_3_12_10);
 }

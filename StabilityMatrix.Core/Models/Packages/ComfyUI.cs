@@ -449,6 +449,7 @@ public class ComfyUI(
                 {
                     CommandName = "Install Triton and SageAttention (ROCm)",
                     Command = InstallWindowsRocmSageAttention,
+                    IsVisible = installedPackage => installedPackage.PreferredTorchIndex == TorchIndex.Rocm,
                 }
             );
 
@@ -457,7 +458,9 @@ public class ComfyUI(
                 {
                     CommandName = "Install Flash Attention (ROCm)",
                     Command = InstallWindowsRocmFlashAttention,
-                    IsVisible = _ => RocmSupport.IsLegacyArchitecture(GetRocmCompatibility().ResolvedGfxArch),
+                    IsVisible = installedPackage =>
+                        installedPackage.PreferredTorchIndex == TorchIndex.Rocm
+                        && RocmSupport.IsLegacyArchitecture(GetRocmCompatibility().ResolvedGfxArch),
                 }
             );
 
@@ -468,6 +471,9 @@ public class ComfyUI(
                     Command = InstallWindowsRocmBitsAndBytes,
                     IsVisible = installedPackage =>
                     {
+                        if (installedPackage.PreferredTorchIndex != TorchIndex.Rocm)
+                            return false;
+
                         if (!PyVersion.TryParse(installedPackage.PythonVersion, out var pyVersion))
                             return false;
 
@@ -484,6 +490,7 @@ public class ComfyUI(
                 {
                     CommandName = "Install ROCm Development SDK",
                     Command = InstallRocmDevelopmentSdk,
+                    IsVisible = installedPackage => installedPackage.PreferredTorchIndex == TorchIndex.Rocm,
                 }
             );
         }

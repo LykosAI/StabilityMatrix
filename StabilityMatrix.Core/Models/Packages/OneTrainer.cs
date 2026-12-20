@@ -63,7 +63,7 @@ public class OneTrainer(
 
     public override TorchIndex GetRecommendedTorchVersion()
     {
-        if (Compat.IsWindows && rocmPackageHelper.GetCompatibility().IsCompatible)
+        if (Compat.IsWindows && !PreferNvidiaGpu() && rocmPackageHelper.GetCompatibility().IsCompatible)
         {
             return TorchIndex.Rocm;
         }

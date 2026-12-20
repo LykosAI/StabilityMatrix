@@ -734,13 +734,18 @@ public class ComfyUI(
 
     public override TorchIndex GetRecommendedTorchVersion()
     {
-        var preferRocm =
-            (Compat.IsLinux && (SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.PreferRocm()))
-            || HasRocmSupport();
-
-        if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && preferRocm)
+        if (!PreferNvidiaGpu())
         {
-            return TorchIndex.Rocm;
+            var preferRocm =
+                (
+                    Compat.IsLinux
+                    && (SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.PreferRocm())
+                ) || HasRocmSupport();
+
+            if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && preferRocm)
+            {
+                return TorchIndex.Rocm;
+            }
         }
 
         return base.GetRecommendedTorchVersion();

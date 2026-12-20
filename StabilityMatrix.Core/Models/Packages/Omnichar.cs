@@ -68,8 +68,7 @@ public partial class Omnichar(
 
     public override TorchIndex GetRecommendedTorchVersion()
     {
-        var preferNvidia = SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
-        if (preferNvidia)
+        if (PreferNvidiaGpu())
         {
             return TorchIndex.Cuda;
         }

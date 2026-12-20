@@ -2,7 +2,6 @@
 using Injectio.Attributes;
 using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.Cache;
-using StabilityMatrix.Core.Helper.HardwareInfo;
 using StabilityMatrix.Core.Models.Progress;
 using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
@@ -55,9 +54,7 @@ public class Reforge(
             var baseLaunchOptions = new List<LaunchOptionDefinition>(base.LaunchOptions);
             var extrasIndex = baseLaunchOptions.FindIndex(x => x.Name == LaunchOptionDefinition.Extras.Name);
 
-            // Adjust inherited launch defaults for the Windows ROCm path before inserting reForge-specific options.
-            // Makes the reForge-specific attention options visible in the UI and leaves them unset by default
-            // for non-Windows-ROCm installs so reForge can keep using its normal internal attention selection.
+            // Clear CUDA-only defaults before the reForge options; attention stays unset unless the helper handles ROCm.
             ReforgeRocmProfile.Default.ApplyRocmLaunchDefaults(baseLaunchOptions, rocmPackageHelper);
 
             baseLaunchOptions.Insert(
@@ -77,14 +74,15 @@ public class Reforge(
         }
     }
 
-    // Prefer ROCm on Linux AMD systems and use the helper-managed Windows ROCm install/launch flow when supported.
+    // Prefer ROCm on supported AMD systems unless an NVIDIA GPU is preferred.
     public override TorchIndex GetRecommendedTorchVersion()
     {
-        var preferRocm =
-            (Compat.IsLinux && (SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.PreferRocm()))
-            || rocmPackageHelper.GetCompatibility().IsCompatible;
+        if (PreferNvidiaGpu())
+        {
+            return TorchIndex.Cuda;
+        }
 
-        if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && preferRocm)
+        if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && HasRocmSupport(rocmPackageHelper))
         {
             return TorchIndex.Rocm;
         }
@@ -158,10 +156,6 @@ public class Reforge(
     // reForge upstream pins torch==2.9.0 (modules/launch_utils.py TORCH_COMMAND); torchvision stays
     // unpinned to match. Forge (the SDWebForge base) keeps its own default.
     protected override string TorchVersionSpec => "==2.9.0";
-
-    // The rocm7.2 index has no torch 2.9.x, so with the ==2.9.0 pin pip would fall back to the
-    // CUDA wheel from PyPI on Linux AMD installs (#1669). rocm6.4 hosts 2.9.0+rocm6.4.
-    protected override string RocmIndexName => "rocm6.4";
 
     protected override ImmutableDictionary<string, string> GetEnvVars(
         ImmutableDictionary<string, string> env,

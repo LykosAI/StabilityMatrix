@@ -1,5 +1,4 @@
-﻿using StabilityMatrix.Core.Helper;
-using StabilityMatrix.Core.Models.Packages;
+﻿using StabilityMatrix.Core.Models.Packages;
 using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Core.Models.Rocm;
@@ -60,7 +59,7 @@ public class ReforgeRocmProfile : RocmPackageProfile
         IRocmPackageHelper rocmPackageHelper
     )
     {
-        if (!(Compat.IsWindows && rocmPackageHelper.GetCompatibility().IsCompatible))
+        if (!rocmPackageHelper.GetCompatibility().IsCompatible)
         {
             return;
         }

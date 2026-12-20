@@ -9,10 +9,12 @@ namespace StabilityMatrix.Core.Models.Rocm;
 /// </summary>
 public class ReforgeRocmProfile : RocmPackageProfile
 {
-    // reForge currently pins accelerate 0.21.0, but 0.22.0 avoids the early distributed.torch import that breaks on Windows ROCm torch builds
-    // caused by the marigold depth controlnet preprocessor
-    public const string AccelerateVersion = "0.22.0";
     private static readonly string[] DisabledCudaLaunchOptionNames = ["CUDA Malloc", "CUDA Stream"];
+
+    public ReforgeRocmProfile()
+    {
+        ExtraEnvironmentFactory = BuildEnvironment;
+    }
 
     public static ReforgeRocmProfile Default { get; } = new ReforgeRocmProfile();
 
@@ -28,22 +30,29 @@ public class ReforgeRocmProfile : RocmPackageProfile
                 [
                     "https://github.com/openai/CLIP/archive/d50d76daa670286dd6cacf3bcd80b5e4823fc8e1.zip",
                 ],
-                PostInstallPipArgs =
-                [
-                    "numpy==1.26.4",
-                    "setuptools==69.5.1",
-                    $"accelerate=={AccelerateVersion}",
-                ],
-                PostTorchInstallPipArgs =
-                [
-                    "--index-url",
-                    "https://pypi.org/simple",
-                    "--force-reinstall",
-                    "setuptools==69.5.1",
-                ],
                 UpgradePackages = true,
             },
         };
+    }
+
+    private static IReadOnlyDictionary<string, string> BuildEnvironment(RocmRuntimeContext runtimeContext)
+    {
+        var environment = new Dictionary<string, string>();
+        var target = RocmSupport.ResolveTarget(runtimeContext.RuntimeGfxArch);
+
+        environment["TORCH_INDEX_URL"] = target.IndexUrl;
+
+        if (string.IsNullOrWhiteSpace(target.DeviceExtra))
+        {
+            return environment;
+        }
+
+        // Keep reForge's own torch step on the ROCm feed if its launch checks ever decide to run it.
+        environment["TORCH_COMMAND"] =
+            $"pip install --index-url {target.IndexUrl} "
+            + $"\"torch[{target.DeviceExtra}]\" \"torchvision[{target.DeviceExtra}]\" torchaudio";
+
+        return environment;
     }
 
     public override void ApplyRocmLaunchDefaults(

@@ -44,9 +44,9 @@ public class FizgigRocmProfile : RocmPackageProfile
         {
             // Keeps Fizgig's startup from enabling expandable segments on consumer Radeon cards.
             ["FIZGIG_GPU_BACKEND"] = "rocm",
-            // The bitsandbytes library to load: upstream's Linux default (714, from PyPI) and the community
+            // The bitsandbytes library to load: the current Linux ROCm library (715) and the community
             // wheel's newest ROCm library on Windows (716).
-            ["BNB_ROCM_VERSION"] = Compat.IsWindows ? "716" : "714",
+            ["BNB_ROCM_VERSION"] = Compat.IsWindows ? "716" : "715",
         };
 
         if (!string.IsNullOrWhiteSpace(runtimeContext.RuntimeGfxArch))

@@ -890,7 +890,7 @@ public class RocmPackageHelper : IRocmPackageHelper
 
     private const int TorchPinCount = 2;
 
-    private readonly record struct TorchInstallCandidate(
+    internal readonly record struct TorchInstallCandidate(
         string TorchSpecifier,
         string TorchvisionSpecifier,
         string TorchaudioSpecifier,
@@ -1031,7 +1031,7 @@ public class RocmPackageHelper : IRocmPackageHelper
     /// Installs candidates until one verifies. Acceptance depends on the installed build running, not on the
     /// declared requirements, which cannot express the ROCm runtime.
     /// </summary>
-    private async Task InstallFirstWorkingTorchAsync(
+    internal async Task InstallFirstWorkingTorchAsync(
         IPyVenvRunner venvRunner,
         InstalledPackage installedPackage,
         PipInstallConfig installConfig,

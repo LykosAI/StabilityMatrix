@@ -1,8 +1,10 @@
 ﻿using NSubstitute;
 using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.HardwareInfo;
+using StabilityMatrix.Core.Models;
 using StabilityMatrix.Core.Models.Packages;
 using StabilityMatrix.Core.Models.Rocm;
+using StabilityMatrix.Core.Models.Settings;
 using StabilityMatrix.Core.Processes;
 using StabilityMatrix.Core.Python;
 using StabilityMatrix.Core.Services;
@@ -49,6 +51,78 @@ public class RocmPackageHelperTests
         );
 
         await venv.Received(1).PipIndex("rocm-sdk-devel", indexUrl, true);
+    }
+
+    [DataTestMethod]
+    [DataRow(false, true, "torch")]
+    [DataRow(true, false, "torchvision")]
+    public async Task BuildRocmInstallConfigAsync_ReportsMissingTorchPackages(
+        bool torchInstalled,
+        bool torchvisionInstalled,
+        string missingPackage
+    )
+    {
+        var settings = Substitute.For<ISettingsManager>();
+        settings.Settings.Returns(new Settings());
+        var venv = Substitute.For<IPyVenvRunner>();
+        venv.PipShow("torch")
+            .Returns(
+                torchInstalled ? new PipShowResult { Name = "torch", Version = "2.15.0+rocm10.2.0" } : null
+            );
+        venv.PipShow("torchvision")
+            .Returns(
+                torchvisionInstalled
+                    ? new PipShowResult { Name = "torchvision", Version = "0.29.2+rocm10.2.0" }
+                    : null
+            );
+        var helper = new RocmPackageHelper(settings);
+
+        var exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+            helper.BuildRocmInstallConfigAsync(venv, new RocmPackageProfile())
+        );
+
+        StringAssert.Contains(exception.Message, missingPackage);
+    }
+
+    [TestMethod]
+    public async Task InstallFirstWorkingTorchAsync_RunsPostTorchInstallOnceAfterRetry()
+    {
+        var venv = Substitute.For<IPyVenvRunner>();
+        var verificationAttempts = 0;
+        venv.Run(Arg.Any<ProcessArgs>())
+            .Returns(_ =>
+            {
+                verificationAttempts++;
+                return new ProcessResult
+                {
+                    ExitCode = verificationAttempts == 1 ? 1 : 0,
+                    StandardOutput = "verification",
+                };
+            });
+        var helper = new RocmPackageHelper(Substitute.For<ISettingsManager>());
+        RocmPackageHelper.TorchInstallCandidate[] candidates =
+        [
+            new("torch==2.15.0", "torchvision==0.29.2", "torchaudio", false),
+            new("torch==2.14.0", "torchvision==0.29.2", "torchaudio", false),
+        ];
+
+        await helper.InstallFirstWorkingTorchAsync(
+            venv,
+            new InstalledPackage(),
+            new PipInstallConfig { PostTorchInstallPipArgs = ["post-install-package"] },
+            "https://example.invalid/rocm/",
+            candidates,
+            null,
+            CancellationToken.None
+        );
+
+        Assert.AreEqual(2, verificationAttempts);
+        await venv.Received(1)
+            .PipInstall(
+                Arg.Is<ProcessArgs>(args => args.ToString().Contains("post-install-package")),
+                Arg.Any<Action<ProcessOutput>?>()
+            );
+        await venv.Received(3).PipInstall(Arg.Any<ProcessArgs>(), Arg.Any<Action<ProcessOutput>?>());
     }
 
     [TestMethod]

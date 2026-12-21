@@ -319,7 +319,8 @@ public class RocmPackageHelperTests
                 IsSupported = true,
                 AmdDeviceCount = deviceCount,
                 DeviceIndex = deviceIndex,
-            }
+            },
+            isWindows: false
         );
 
         if (expected is null)
@@ -330,6 +331,26 @@ public class RocmPackageHelperTests
         {
             Assert.AreEqual(expected, environment["ROCR_VISIBLE_DEVICES"]);
         }
+    }
+
+    [TestMethod]
+    public void ApplyDeviceVisibility_SkipsPinOnWindows()
+    {
+        var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        RocmPackageHelper.ApplyDeviceVisibility(
+            environment,
+            new RocmRuntimeContext
+            {
+                IsSupported = true,
+                AmdDeviceCount = 2,
+                DeviceIndex = 1,
+            },
+            isWindows: true
+        );
+
+        Assert.IsFalse(environment.ContainsKey("ROCR_VISIBLE_DEVICES"));
+        Assert.IsFalse(environment.ContainsKey("HIP_VISIBLE_DEVICES"));
     }
 
     [TestMethod]

@@ -1305,13 +1305,23 @@ public class RocmPackageHelper : IRocmPackageHelper
 
     /// <summary>
     /// Pins the runtime to the GPU the helper selected when the machine exposes more than one, so an APU
-    /// that enumerates first cannot become the device an app opens. <c>ROCR_VISIBLE_DEVICES</c> is the
-    /// lowest device filter and the runtime renumbers what remains from zero. Single-GPU machines are
-    /// left alone, as are machines whose selection has no device index.
+    /// that enumerates first cannot become the device an app opens. Linux uses <c>ROCR_VISIBLE_DEVICES</c>,
+    /// the lowest device filter on that platform. Windows is skipped because its adapter index comes from
+    /// OpenCL while the runtime enumerates through HIP, and those orders are not guaranteed to match.
+    /// Single-GPU machines are left alone, as are machines whose selection has no device index.
     /// </summary>
     internal static void ApplyDeviceVisibility(
         IDictionary<string, string> environment,
         RocmRuntimeContext runtimeContext
+    )
+    {
+        ApplyDeviceVisibility(environment, runtimeContext, Compat.IsWindows);
+    }
+
+    internal static void ApplyDeviceVisibility(
+        IDictionary<string, string> environment,
+        RocmRuntimeContext runtimeContext,
+        bool isWindows
     )
     {
         if (runtimeContext.AmdDeviceCount <= 1 || runtimeContext.DeviceIndex is not { } deviceIndex)
@@ -1319,9 +1329,17 @@ public class RocmPackageHelper : IRocmPackageHelper
             return;
         }
 
+        if (isWindows)
+        {
+            Logger.Info(
+                "Skipping automatic ROCm GPU pinning on Windows; OpenCL and HIP device enumeration orders are not guaranteed to match."
+            );
+            return;
+        }
+
         environment["ROCR_VISIBLE_DEVICES"] = deviceIndex.ToString();
         Logger.Info(
-            "Pinning ROCm device visibility to device {Index} of {Count}.",
+            "Pinning ROCm device visibility to device {Index} of {Count} with ROCR_VISIBLE_DEVICES.",
             deviceIndex,
             runtimeContext.AmdDeviceCount
         );

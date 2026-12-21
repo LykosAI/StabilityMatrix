@@ -219,7 +219,13 @@ public class RocmPackageHelper : IRocmPackageHelper
             return;
         }
 
-        var indexResult = await venvRunner.PipIndex(RocmSdkDevelPackageName, indexUrl).ConfigureAwait(false);
+        var indexResult = await venvRunner
+            .PipIndex(
+                RocmSdkDevelPackageName,
+                indexUrl,
+                includePrerelease: installTarget.IndexKind == RocmIndexKind.AmdNightly
+            )
+            .ConfigureAwait(false);
 
         var selection = SelectSdkDevelVersion(
             indexResult?.AvailableVersions,

@@ -33,7 +33,7 @@ public class RocmPackageHelperTests
         var venv = Substitute.For<IPyVenvRunner>();
         venv.PipShow("torch").Returns(new PipShowResult { Name = "torch", Version = "2.14.0+rocm10.1.0" });
         venv.PipShow("rocm-sdk-devel").Returns((PipShowResult?)null);
-        venv.PipIndex("rocm-sdk-devel", indexUrl)
+        venv.PipIndex("rocm-sdk-devel", indexUrl, true)
             .Returns(new PipIndexResult { AvailableVersions = ["10.1.0"] });
         var helper = new RocmPackageHelper(Substitute.For<ISettingsManager>());
 
@@ -48,7 +48,7 @@ public class RocmPackageHelperTests
             }
         );
 
-        await venv.Received(1).PipIndex("rocm-sdk-devel", indexUrl, false);
+        await venv.Received(1).PipIndex("rocm-sdk-devel", indexUrl, true);
     }
 
     [TestMethod]
@@ -190,6 +190,18 @@ public class RocmPackageHelperTests
 
         Assert.IsNotNull(selection);
         Assert.AreEqual("10.1.0.dev20261001", selection.Value.Version);
+        Assert.IsTrue(selection.Value.IsExactMatch);
+    }
+
+    [TestMethod]
+    public void SelectSdkDevelVersion_MatchesTheNightlyAlphaLabel()
+    {
+        string[] available = ["10.4.0a20261220", "10.3.0a20261219"];
+
+        var selection = RocmPackageHelper.SelectSdkDevelVersion(available, "10.4.0a20261220", null);
+
+        Assert.IsNotNull(selection);
+        Assert.AreEqual("10.4.0a20261220", selection.Value.Version);
         Assert.IsTrue(selection.Value.IsExactMatch);
     }
 

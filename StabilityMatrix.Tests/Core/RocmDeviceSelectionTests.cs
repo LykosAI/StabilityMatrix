@@ -328,7 +328,7 @@ public class RocmDeviceSelectionTests
     }
 
     [TestMethod]
-    public void ResolveAdapterForDevice_FallsBackToThePreferenceThenToPosition()
+    public void ResolveAdapterForDevice_FallsBackToThePreferenceThenFirstSupportedAdapter()
     {
         GpuInfo[] adapters =
         [

@@ -1180,6 +1180,14 @@ public class ComfyUI(
             environmentVariables = GetEnvVars(baseEnvironment, installedPackage.FullPath, installedPackage);
         }
 
+        var pythonVersion = PyVersion.TryParse(installedPackage.PythonVersion, out var parsedVersion)
+            ? parsedVersion
+            : RecommendedPythonVersion;
+        var rocmProfile = RequireRocmProfile(pythonVersion);
+        var rocmTarget = GetRocmCompatibility().ResolvedGfxArch is { } gfxArch
+            ? RocmSupport.ResolveTarget(gfxArch, rocmProfile.Index)
+            : null;
+
         await runner
             .ExecuteSteps([
                 new InstallRocmPackageCommandStep(
@@ -1192,6 +1200,7 @@ public class ComfyUI(
                     CommandType = commandType,
                     InstalledPackage = installedPackage,
                     WorkingDirectory = new DirectoryPath(installedPackage.FullPath),
+                    Target = rocmTarget,
                     EnvironmentVariables = environmentVariables,
                 },
             ])

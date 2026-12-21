@@ -49,6 +49,7 @@ public class InstallRocmPackageCommandStep(
     public required InstalledPackage InstalledPackage { get; init; }
     public required DirectoryPath WorkingDirectory { get; init; }
     public required RocmPackageCommandType CommandType { get; init; }
+    public RocmInstallTarget? Target { get; init; }
     public IReadOnlyDictionary<string, string>? EnvironmentVariables { get; init; }
 
     public string ProgressTitle =>
@@ -145,7 +146,7 @@ public class InstallRocmPackageCommandStep(
     {
         EnsureRocmCompatibility();
         await rocmPackageHelper
-            .EnsureRocmSdkDevelAsync(venvRunner, progress, progress.AsProcessOutputHandler())
+            .EnsureRocmSdkDevelAsync(venvRunner, progress, progress.AsProcessOutputHandler(), target: Target)
             .ConfigureAwait(false);
         await TryInitializeRocmSdkAsync(venvRunner, progress).ConfigureAwait(false);
     }
@@ -218,7 +219,7 @@ public class InstallRocmPackageCommandStep(
         EnsureRocmCompatibility();
         await EnsureVcBuildToolsAsync(progress).ConfigureAwait(false);
         await rocmPackageHelper
-            .EnsureRocmSdkDevelAsync(venvRunner, progress, progress.AsProcessOutputHandler())
+            .EnsureRocmSdkDevelAsync(venvRunner, progress, progress.AsProcessOutputHandler(), target: Target)
             .ConfigureAwait(false);
 
         progress?.Report(

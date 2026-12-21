@@ -3,9 +3,10 @@ using System.Globalization;
 namespace StabilityMatrix.Core.Services.Rocm;
 
 /// <summary>
-/// Version helpers for the ROCm torch trio. The pairing is not derived here: torchvision became ABI stable
-/// with 0.29 and stopped tracking torch minors, and a declared requirement is a floor that says nothing about
-/// the ROCm runtime. These helpers answer what the install flow needs to know about a version list.
+/// Version helpers for the ROCm torch trio, including torch and torchvision pairing by ROCm runtime.
+/// Torchvision became ABI stable with 0.29 and stopped tracking torch minors, and a declared requirement is
+/// a floor that says nothing about the ROCm runtime. These helpers answer what the install flow needs to
+/// know about a version list.
 /// </summary>
 internal static class RocmTorchVersionResolver
 {
@@ -23,7 +24,7 @@ internal static class RocmTorchVersionResolver
     public static bool IsDevelopmentRelease(string? version) =>
         StripLocalVersion(version).Contains("dev", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>True for alpha builds such as <c>0.29.0a0</c>. Used to ignore them.</summary>
+    /// <summary>True for alpha builds such as <c>0.29.0a0</c>. Stable installs skip them; nightly installs may use them.</summary>
     public static bool IsAlphaVersion(string? version)
     {
         var core = StripLocalVersion(version);

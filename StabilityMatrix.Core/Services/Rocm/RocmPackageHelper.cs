@@ -469,10 +469,6 @@ public class RocmPackageHelper : IRocmPackageHelper
         packages.SelectMany(package => new[] { flag, package }).ToArray();
 
     /// <summary>
-    /// Builds the pip args for the resolved torch/torchvision pair. The specs are keyed so a user
-    /// override replaces the pin instead of being appended next to it (which pip cannot satisfy).
-    /// </summary>
-    /// <summary>
     /// Requirement form for a torch package on the resolved index: a per-architecture extra on AMD's
     /// feeds, a plain requirement on the upstream PyTorch feeds, which ship one multi-architecture wheel
     /// or all supported device libraries.
@@ -550,8 +546,7 @@ public class RocmPackageHelper : IRocmPackageHelper
     }
 
     /// <summary>
-    /// Builds a compatibility result from the current machine state and package profile.
-    /// This keeps the first ROCm helper slice focused on hardware capability and GPU selection only.
+    /// Builds a compatibility result from the current machine state.
     /// </summary>
     private RocmCompatibilityResult BuildCompatibilityResult()
     {
@@ -662,7 +657,7 @@ public class RocmPackageHelper : IRocmPackageHelper
             if (!RocmSupport.IsKnownArchitecture(runtimeGfxArch))
             {
                 Logger.Info(
-                    "ROCm: {GfxArch} is not an architecture this build knows, so the install checks the index for its device package and environment defaults stay conservative.",
+                    "ROCm: {GfxArch} is not an architecture this build knows; installation checks the index for its device package, and feature defaults follow the detected architecture lineage.",
                     runtimeGfxArch
                 );
             }

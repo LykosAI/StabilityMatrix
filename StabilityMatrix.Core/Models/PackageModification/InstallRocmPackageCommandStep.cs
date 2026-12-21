@@ -113,9 +113,7 @@ public class InstallRocmPackageCommandStep(
                 await ExecuteFlashAttentionAsync(venvRunner, progress).ConfigureAwait(false);
                 break;
             default:
-                throw new InvalidOperationException(
-                    $"Unsupported Windows ROCm package command type: {CommandType}."
-                );
+                throw new InvalidOperationException($"Unsupported ROCm package command type: {CommandType}.");
         }
     }
 
@@ -125,8 +123,7 @@ public class InstallRocmPackageCommandStep(
         if (!compatibility.IsCompatible)
         {
             throw new InvalidOperationException(
-                compatibility.FailureReason
-                    ?? "Windows ROCm package commands require a supported Windows ROCm machine state."
+                compatibility.FailureReason ?? "This ROCm package command requires a supported AMD GPU."
             );
         }
     }

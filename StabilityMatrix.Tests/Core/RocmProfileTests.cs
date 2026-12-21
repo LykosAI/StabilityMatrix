@@ -4,8 +4,7 @@ using StabilityMatrix.Core.Services.Rocm;
 namespace StabilityMatrix.Tests.Core;
 
 /// <summary>
-/// Shared ROCm profile checks for all packages, kept together so package-specific and cross-profile
-/// profile behavior can be verified in one place.
+/// ROCm profile checks kept together in one place, covering package-specific and cross-profile behavior.
 /// </summary>
 [TestClass]
 public class RocmProfileTests

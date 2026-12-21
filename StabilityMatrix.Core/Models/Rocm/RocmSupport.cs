@@ -231,9 +231,9 @@ public static partial class RocmSupport
     }
 
     /// <summary>
-    /// True for an architecture this build carries feature knowledge about, which is what decides the
-    /// environment defaults, the AOTriton list and the index choice. An unknown architecture is not
-    /// rejected, it simply takes the conservative path and is reported as unverified.
+    /// True for an architecture this build carries explicit knowledge about, used for stable-feed and
+    /// targeted feature decisions. Unknown architectures are still accepted from the driver and use the
+    /// modern or legacy lineage defaults instead.
     /// </summary>
     public static bool IsKnownArchitecture(string? gfxArch)
     {

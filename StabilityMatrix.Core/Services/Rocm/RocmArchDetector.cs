@@ -71,15 +71,6 @@ internal static class RocmArchDetector
         }
     }
 
-    /// <summary>Forces the next access to ask the driver again.</summary>
-    internal static void ResetCache()
-    {
-        lock (Gate)
-        {
-            cached = null;
-        }
-    }
-
     private static IReadOnlyList<RocmDetectedDevice> Detect()
     {
         try

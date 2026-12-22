@@ -404,6 +404,32 @@ public class RocmDeviceSelectionTests
     }
 
     [TestMethod]
+    public void GetRocmCapableDevices_DropsThePreVegaPart_AndKeepsTheDiscreteCard()
+    {
+        RocmDetectedDevice preVega = new()
+        {
+            GfxArch = "gfx803",
+            DeviceIndex = 0,
+            ComputeUnits = 36,
+            BoardName = "AMD Test Pre-Vega",
+            Source = "kfd",
+        };
+        RocmDetectedDevice discrete = new()
+        {
+            GfxArch = "gfx1201",
+            DeviceIndex = 1,
+            ComputeUnits = 32,
+            BoardName = "AMD Test Discrete",
+            Source = "kfd",
+        };
+
+        var combined = RocmPackageHelper.GetRocmCapableDevices([preVega, discrete]);
+        Assert.AreEqual(1, combined.Count);
+        Assert.AreEqual("gfx1201", combined[0].GfxArch);
+        Assert.AreEqual(0, RocmPackageHelper.GetRocmCapableDevices([preVega]).Count);
+    }
+
+    [TestMethod]
     public void ResolveAdapterForDevice_PrefersTheBoardName_WhenTwoAdaptersShareIt()
     {
         // The board is listed twice, with a different adapter between the entries. The device reports the

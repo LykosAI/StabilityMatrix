@@ -29,6 +29,25 @@ public class RocmPackageHelperTests
     }
 
     [TestMethod]
+    public void BuildPreVegaFailureReason_NamesTheDetectedDeviceAndMinimumGfx()
+    {
+        var reason = RocmPackageHelper.BuildPreVegaFailureReason([
+            new RocmDetectedDevice
+            {
+                GfxArch = "gfx803",
+                DeviceIndex = 0,
+                ComputeUnits = 36,
+                BoardName = "AMD Test Pre-Vega",
+                Source = "kfd",
+            },
+        ]);
+
+        StringAssert.Contains(reason, "gfx803");
+        StringAssert.Contains(reason, "AMD Test Pre-Vega");
+        StringAssert.Contains(reason, "gfx900");
+    }
+
+    [TestMethod]
     public async Task EnsureRocmSdkDevelAsync_UsesTheSuppliedTargetIndex()
     {
         const string indexUrl = "https://nightly.example/rocm/whl-next/";

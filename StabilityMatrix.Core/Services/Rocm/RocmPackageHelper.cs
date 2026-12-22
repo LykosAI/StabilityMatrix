@@ -551,6 +551,18 @@ public class RocmPackageHelper : IRocmPackageHelper
         );
     }
 
+    internal static string BuildPreVegaFailureReason(IReadOnlyList<RocmDetectedDevice> preVegaDevices)
+    {
+        var described = string.Join(
+            ", ",
+            preVegaDevices.Select(device =>
+                $"{RocmSupport.TryGetCanonicalArchitecture(device.GfxArch)} ({device.BoardName ?? "no board name"})"
+            )
+        );
+
+        return $"Only pre-Vega AMD GPUs were detected: {described}. ROCm requires gfx900 or newer.";
+    }
+
     /// <summary>
     /// Builds a compatibility result from the current machine state.
     /// </summary>
@@ -597,9 +609,22 @@ public class RocmPackageHelper : IRocmPackageHelper
         var driverDevices = RocmArchDetector.Devices;
         var supportedDriverDevices = GetRocmCapableDevices(driverDevices);
 
-        // A weak integrated part is named and then refused outright. There is no device code worth
-        // installing for a Vega iGPU or a two-compute-unit RDNA2 part, and if a discrete card were present
-        // it would already be in the candidate list, so reaching this point means it is the only option.
+        var preVegaDevices = driverDevices
+            .Where(device => RocmSupport.IsPreVegaArchitecture(device.GfxArch))
+            .ToList();
+        if (supportedDriverDevices.Count == 0 && preVegaDevices.Count > 0)
+        {
+            return new RocmMachineState
+            {
+                IsCompatible = false,
+                FailureReason = BuildPreVegaFailureReason(preVegaDevices),
+            };
+        }
+
+        // A weak integrated part is named and then refused outright. ROCm publishes builds for some of
+        // these targets, but a Vega iGPU or a two-compute-unit RDNA2 part has too little compute
+        // and memory to be practical, and if a discrete card were present it would already be in the
+        // candidate list.
         var weakDevices = driverDevices
             .Where(device => RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch))
             .ToList();
@@ -837,6 +862,7 @@ public class RocmPackageHelper : IRocmPackageHelper
     internal static List<RocmDetectedDevice> GetRocmCapableDevices(IEnumerable<RocmDetectedDevice> devices) =>
         devices
             .Where(device => RocmSupport.TryGetCanonicalArchitecture(device.GfxArch) is not null)
+            .Where(device => !RocmSupport.IsPreVegaArchitecture(device.GfxArch))
             .Where(device => !RocmSupport.IsWeakIntegratedArchitecture(device.GfxArch))
             .ToList();
 

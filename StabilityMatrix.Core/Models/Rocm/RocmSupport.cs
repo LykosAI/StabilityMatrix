@@ -190,9 +190,9 @@ public static partial class RocmSupport
     }
 
     /// <summary>
-    /// Integrated GPUs AMD never shipped a usable ROCm path for: the Vega iGPUs and the two-compute-unit
-    /// RDNA2 parts (Radeon Graphics 2 CU, Radeon 610M). They are detected and named like any other device,
-    /// but there is no point installing device code for them, so they are refused rather than attempted.
+    /// Weak integrated GPUs refused by Stability Matrix policy: the Vega iGPUs and the two-compute-unit
+    /// RDNA2 parts (Radeon Graphics 2 CU, Radeon 610M). ROCm publishes builds for some of these targets,
+    /// but their compute and memory are too limited to be practical, so they are refused rather than attempted.
     /// A machine that also has a discrete card defers to that card instead.
     /// </summary>
     public static bool IsWeakIntegratedArchitecture(string? gfxArch)
@@ -202,6 +202,15 @@ public static partial class RocmSupport
             "gfx902" or "gfx909" or "gfx90c" or "gfx1036" or "gfx1037" => true,
             _ => false,
         };
+    }
+
+    /// <summary>
+    /// Pre-Vega parts (gfx8xx and older) are not supported by ROCm.
+    /// </summary>
+    public static bool IsPreVegaArchitecture(string? gfxArch)
+    {
+        var canonicalArch = TryGetCanonicalArchitecture(gfxArch);
+        return canonicalArch is not null && TryParseGfxValue(canonicalArch) is < 0x900;
     }
 
     /// <summary>

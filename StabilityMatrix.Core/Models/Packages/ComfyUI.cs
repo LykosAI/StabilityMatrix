@@ -736,13 +736,7 @@ public class ComfyUI(
     {
         if (!PreferNvidiaGpu())
         {
-            var preferRocm =
-                (
-                    Compat.IsLinux
-                    && (SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.PreferRocm())
-                ) || HasRocmSupport();
-
-            if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && preferRocm)
+            if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && HasRocmSupport())
             {
                 return TorchIndex.Rocm;
             }

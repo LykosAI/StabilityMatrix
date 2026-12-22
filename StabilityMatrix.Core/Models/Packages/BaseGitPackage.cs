@@ -1000,6 +1000,8 @@ public abstract class BaseGitPackage : BasePackage
     /// </summary>
     protected virtual IRocmPackageHelper? RocmPackageHelper => null;
 
+    protected override bool CanRecommendRocm() => RocmPackageHelper?.GetCompatibility().IsCompatible ?? true;
+
     /// <summary>
     /// The declared ROCm profile, for package code that needs it directly, such as launch environment setup.
     /// </summary>

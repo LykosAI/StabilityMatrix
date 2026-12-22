@@ -190,6 +190,7 @@ public class StableSwarm(
         new() { [SharedOutputType.Text2Img] = [OutputFolderName] };
     public override string MainBranch => "master";
     public override bool ShouldIgnoreReleases => true;
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
     public override IEnumerable<TorchIndex> AvailableTorchIndices =>
         [TorchIndex.Cpu, TorchIndex.Cuda, TorchIndex.DirectMl, TorchIndex.Rocm, TorchIndex.Mps];
     public override PackageDifficulty InstallerSortOrder => PackageDifficulty.Simple;

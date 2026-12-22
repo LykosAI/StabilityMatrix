@@ -44,6 +44,8 @@ public class Reforge(
     public override PackageType PackageType => PackageType.SdInference;
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
 
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
     private const string StableDiffusionRepoOverride =
         "https://github.com/joypaul162/Stability-AI-stablediffusion.git";
 

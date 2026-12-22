@@ -196,6 +196,24 @@ public class RocmSupportTests
     }
 
     [DataTestMethod]
+    [DataRow("gfx803", false)]
+    [DataRow("gfx802", false)]
+    [DataRow("gfx700", false)]
+    [DataRow("gfx900", true)]
+    [DataRow("gfx906", true)]
+    [DataRow("gfx1030", true)]
+    [DataRow("gfx1300", true)]
+    [DataRow(null, false)]
+    [DataRow("not-a-gpu", false)]
+    public void RocmSupport_IsSupportedArchitecture_ExcludesPreVegaArchitectures(
+        string? gfxArch,
+        bool expected
+    )
+    {
+        Assert.AreEqual(expected, RocmSupport.IsSupportedArchitecture(gfxArch));
+    }
+
+    [DataTestMethod]
     [DataRow("AMD Test Board", "AMD Test Board", true)]
     [DataRow("AMD Test Board", "amd test board", true)]
     [DataRow("AMD Test Board", "AMD Test Other", false)]

@@ -856,8 +856,8 @@ public class RocmPackageHelper : IRocmPackageHelper
     }
 
     /// <summary>
-    /// Driver devices worth installing ROCm for: well-formed gfx targets that are not weak integrated parts.
-    /// Shared so the installer, the machine state and the hardware helpers all answer the same question.
+    /// Driver devices worth installing ROCm for: well-formed gfx targets that are neither pre-Vega nor
+    /// weak integrated parts, matching the supported-architecture policy used elsewhere.
     /// </summary>
     internal static List<RocmDetectedDevice> GetRocmCapableDevices(IEnumerable<RocmDetectedDevice> devices) =>
         devices

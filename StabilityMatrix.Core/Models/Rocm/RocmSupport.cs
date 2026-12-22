@@ -40,7 +40,8 @@ public static partial class RocmSupport
 
     public static bool IsSupportedArchitecture(string? gfxArch)
     {
-        return TryGetCanonicalArchitecture(gfxArch) is not null;
+        var canonicalArch = TryGetCanonicalArchitecture(gfxArch);
+        return canonicalArch is not null && !IsPreVegaArchitecture(canonicalArch);
     }
 
     public static bool IsModernArchitecture(string? gfxArch)

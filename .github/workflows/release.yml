@@ -86,7 +86,7 @@ jobs:
           # Net 9 for app, Net 8 for PupNet 1.9
           dotnet-version: | 
             8.0.x
-            9.0.x
+            11.0.x
 
       - name: Install AppImage build dependencies
         run: |
@@ -167,7 +167,7 @@ jobs:
       - name: Set up .NET 9
         uses: actions/setup-dotnet@v3
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Install dependencies
         run: dotnet restore
@@ -263,7 +263,7 @@ jobs:
       - name: Set up .NET 9
         uses: actions/setup-dotnet@v3
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Install dependencies
         run: dotnet restore -p:PublishReadyToRun=true

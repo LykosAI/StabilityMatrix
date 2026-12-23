@@ -1,5 +1,6 @@
 ﻿using System.Text.RegularExpressions;
 using Injectio.Attributes;
+using StabilityMatrix.Core.Exceptions;
 using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.Cache;
 using StabilityMatrix.Core.Helper.HardwareInfo;
@@ -36,6 +37,7 @@ public class KohyaSs(
     public override string Blurb => "A Windows-focused Gradio GUI for Kohya's Stable Diffusion trainers";
     public override string LicenseType => "Apache-2.0";
     public override string LicenseUrl => "https://github.com/bmaltais/kohya_ss/blob/master/LICENSE.md";
+    public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_11_13;
     public override string LaunchCommand => "kohya_gui.py";
     public override Uri PreviewImageUri => new("https://cdn.lykos.ai/sm/packages/kohyass/preview.webp");
     public override string OutputFolderName => string.Empty;
@@ -113,6 +115,60 @@ public class KohyaSs(
             LaunchOptionDefinition.Extras,
         ];
 
+    // Both layouts ship a uv project, but only the legacy one includes platform installers.
+    internal static bool UsesUvProject(string location) =>
+        File.Exists(Path.Combine(location, "pyproject.toml"))
+        && File.Exists(Path.Combine(location, "uv.lock"))
+        && !File.Exists(Path.Combine(location, "setup", "setup_linux.py"))
+        && !File.Exists(Path.Combine(location, "requirements_windows.txt"));
+
+    private async Task<UvVenvRunner> CreateProjectRunner(string location, PyVersion? requested)
+    {
+        if (!PrerequisiteHelper.IsUvInstalled)
+            await PrerequisiteHelper.InstallUvIfNecessary().ConfigureAwait(false);
+
+        var version = requested is { Major: 3, Minor: 11 } selected ? selected : RecommendedPythonVersion;
+        var installation = await PyInstallationManager.GetInstallationAsync(version).ConfigureAwait(false);
+        // Keep the legacy venv intact when switching between releases.
+        var runner = (UvVenvRunner)
+            new PyBaseInstall(installation).CreateVenvRunner(
+                new DirectoryPath(location, ".venv"),
+                new DirectoryPath(location),
+                SettingsManager.Settings.EnvironmentVariables,
+                withDefaultTclTkEnv: Compat.IsWindows,
+                withQueriedTclTkEnv: Compat.IsUnix
+            );
+        runner.UpdateEnvironmentVariables(env =>
+            env.SetItem("UV_PROJECT_ENVIRONMENT", runner.RootPath.FullPath)
+                .SetItem("UV_PYTHON", installation.PythonExePath)
+        );
+        return runner;
+    }
+
+    internal static ProcessArgs ProjectCommand(string command, bool windows) =>
+        windows
+            ? [command, "--frozen", "--link-mode=copy", "--index-strategy", "unsafe-best-match"]
+            : [command, "--frozen"];
+
+    internal static IEnumerable<Argument> GuiArguments(ProcessArgs arguments, bool uvProject)
+    {
+        foreach (var arg in arguments)
+        {
+            if (uvProject && arg.Value == "--noverify")
+                continue;
+
+            // Saved launch options can contain the flag and its quoted value in one argument.
+            yield return arg.Value == "--port"
+            || arg.Value.StartsWith("--port ", StringComparison.Ordinal)
+            || arg.Value.StartsWith("--port=", StringComparison.Ordinal)
+                ? arg with
+                {
+                    Value = "--server_port" + arg.Value[6..],
+                }
+                : arg;
+        }
+    }
+
     public override async Task InstallPackage(
         string installLocation,
         InstalledPackage installedPackage,
@@ -137,6 +193,22 @@ public class KohyaSs(
         }
 
         progress?.Report(new ProgressReport(-1f, "Setting up venv", isIndeterminate: true));
+        if (UsesUvProject(installLocation))
+        {
+            await using var project = await CreateProjectRunner(
+                    installLocation,
+                    options.PythonOptions.PythonVersion
+                )
+                .ConfigureAwait(false);
+            project.RunUvDetached(ProjectCommand("sync", Compat.IsWindows), onConsoleOutput);
+            await project.Process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            if (project.Process.ExitCode != 0)
+                throw new ProcessException($"uv sync failed with code {project.Process.ExitCode}");
+
+            installedPackage.PythonVersion = project.Version.StringValue;
+            return;
+        }
+
         await using var venvRunner = await SetupVenvPure(
                 installLocation,
                 pythonVersion: options.PythonOptions.PythonVersion
@@ -148,7 +220,7 @@ public class KohyaSs(
         {
             // Linux path is too custom for the orchestrator, so it remains as is.
             await venvRunner
-                .PipInstall("rich packaging setuptools uv", onConsoleOutput)
+                .PipInstall("rich packaging setuptools<81 uv", onConsoleOutput)
                 .ConfigureAwait(false);
             await venvRunner
                 .CustomInstall(
@@ -205,9 +277,6 @@ public class KohyaSs(
         CancellationToken cancellationToken = default
     )
     {
-        await SetupVenv(installLocation, pythonVersion: PyVersion.Parse(installedPackage.PythonVersion))
-            .ConfigureAwait(false);
-
         void HandleConsoleOutput(ProcessOutput s)
         {
             onConsoleOutput?.Invoke(s);
@@ -224,11 +293,29 @@ public class KohyaSs(
             OnStartupComplete(WebUrl);
         }
 
-        VenvRunner.RunDetached(
-            [Path.Combine(installLocation, options.Command ?? LaunchCommand), .. options.Arguments],
-            HandleConsoleOutput,
-            OnExit
-        );
+        var uvProject = UsesUvProject(installLocation);
+        var version = PyVersion.Parse(installedPackage.PythonVersion);
+        ProcessArgs args =
+        [
+            Path.Combine(installLocation, options.Command ?? LaunchCommand),
+            .. GuiArguments(options.Arguments, uvProject),
+        ];
+        if (uvProject)
+        {
+            var project = await CreateProjectRunner(installLocation, version).ConfigureAwait(false);
+            if (Interlocked.Exchange(ref VenvRunner, project) is { } previous)
+                await previous.DisposeAsync().ConfigureAwait(false);
+
+            project.RunUvDetached(
+                ProjectCommand("run", Compat.IsWindows).Concat(args),
+                HandleConsoleOutput,
+                OnExit
+            );
+            return;
+        }
+
+        await SetupVenv(installLocation, pythonVersion: version).ConfigureAwait(false);
+        VenvRunner.RunDetached(args, HandleConsoleOutput, OnExit);
     }
 
     public override Dictionary<SharedFolderType, IReadOnlyList<string>>? SharedFolders { get; }

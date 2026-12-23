@@ -174,6 +174,7 @@ public class SDWebForge(
     )
     {
         progress?.Report(new ProgressReport(-1f, "Setting up venv", isIndeterminate: true));
+        var dependencies = PrepareDependencies(installLocation, options);
         await using var venvRunner = await SetupVenvPure(
                 installLocation,
                 pythonVersion: options.PythonOptions.PythonVersion
@@ -198,12 +199,8 @@ public class SDWebForge(
             TorchvisionVersion = " ",
             CudaIndex = isLegacyNvidia ? "cu126" : "cu128",
             RocmIndex = RocmIndexName,
-            ExtraPipArgs =
-            [
-                "https://github.com/openai/CLIP/archive/d50d76daa670286dd6cacf3bcd80b5e4823fc8e1.zip",
-            ],
-            // CLIP imports pkg_resources.packaging at runtime, which breaks with setuptools 70.x.
-            PostInstallPipArgs = ["numpy==1.26.4", "setuptools==69.5.1"],
+            ExtraPipArgs = [dependencies.Clip],
+            PostInstallPipArgs = ["numpy==1.26.4", dependencies.Setuptools],
         };
 
         await StandardPipInstallProcessAsync(
@@ -219,6 +216,11 @@ public class SDWebForge(
 
         progress?.Report(new ProgressReport(1f, "Install complete", isIndeterminate: false));
     }
+
+    internal virtual ForgeDependencies PrepareDependencies(
+        string installLocation,
+        InstallPackageOptions options
+    ) => ForgeDependencies.Legacy;
 
     protected static List<string> GetRequirementsPaths(string installLocation)
     {

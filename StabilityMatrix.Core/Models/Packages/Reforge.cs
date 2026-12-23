@@ -121,13 +121,17 @@ public class Reforge(
         }
 
         progress?.Report(new ProgressReport(-1f, "Setting up venv", isIndeterminate: true));
+        var dependencies = PrepareDependencies(installLocation, options);
         await using var venvRunner = await SetupVenvPure(
                 installLocation,
                 pythonVersion: options.PythonOptions.PythonVersion
             )
             .ConfigureAwait(false);
 
-        var profile = ReforgeWindowsRocmProfile.CreateProfile(GetRequirementsPaths(installLocation));
+        var profile = ReforgeWindowsRocmProfile.CreateProfile(
+            GetRequirementsPaths(installLocation),
+            dependencies
+        );
         var config = rocmPackageHelper.BuildWindowsNativeInstallConfig(profile);
 
         await StandardPipInstallProcessAsync(
@@ -155,8 +159,11 @@ public class Reforge(
         progress?.Report(new ProgressReport(1f, "Install complete", isIndeterminate: false));
     }
 
-    // reForge upstream pins torch==2.9.0 (modules/launch_utils.py TORCH_COMMAND); torchvision stays
-    // unpinned to match. Forge (the SDWebForge base) keeps its own default.
+    internal override ForgeDependencies PrepareDependencies(
+        string installLocation,
+        InstallPackageOptions options
+    ) => ForgeDependencies.PrepareReforge(installLocation, options.PythonOptions.PythonVersion);
+
     protected override string TorchVersionSpec => "==2.9.0";
 
     // The rocm7.2 index has no torch 2.9.x, so with the ==2.9.0 pin pip would fall back to the

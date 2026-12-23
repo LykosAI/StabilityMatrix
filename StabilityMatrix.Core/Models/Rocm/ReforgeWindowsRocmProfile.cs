@@ -16,7 +16,10 @@ public class ReforgeWindowsRocmProfile : RocmPackageProfile
 
     public static ReforgeWindowsRocmProfile Default { get; } = new ReforgeWindowsRocmProfile();
 
-    public static RocmPackageProfile CreateProfile(IEnumerable<string> requirementsFilePaths)
+    internal static RocmPackageProfile CreateProfile(
+        IEnumerable<string> requirementsFilePaths,
+        ForgeDependencies dependencies
+    )
     {
         return new RocmPackageProfile
         {
@@ -24,14 +27,11 @@ public class ReforgeWindowsRocmProfile : RocmPackageProfile
             {
                 PrePipInstallArgs = ["joblib"],
                 RequirementsFilePaths = [.. requirementsFilePaths],
-                ExtraPipArgs =
-                [
-                    "https://github.com/openai/CLIP/archive/d50d76daa670286dd6cacf3bcd80b5e4823fc8e1.zip",
-                ],
+                ExtraPipArgs = [dependencies.Clip],
                 PostInstallPipArgs =
                 [
                     "numpy==1.26.4",
-                    "setuptools==69.5.1",
+                    dependencies.Setuptools,
                     $"accelerate=={WindowsRocmAccelerateVersion}",
                 ],
                 PostTorchInstallPipArgs =
@@ -39,7 +39,7 @@ public class ReforgeWindowsRocmProfile : RocmPackageProfile
                     "--index-url",
                     "https://pypi.org/simple",
                     "--force-reinstall",
-                    "setuptools==69.5.1",
+                    dependencies.Setuptools,
                 ],
                 UpgradePackages = true,
             },

@@ -6,12 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html).
 
 ## v2.17.1
+### Added
+- Added **Omnichar Studio** to Packages - thanks to @imprsnst!
 ### Changed
 - Exiting while a package install or update is in progress now asks for confirmation first
 - On Linux, Stability Matrix now exits with a clear message when no display is available, instead of crashing
 - On Linux, the interface now uses the bundled Inter font instead of the distro's default sans font, for a consistent look across distros
 - (Internal) Updated to the .NET 10 runtime
 ### Fixed
+- Fixed **OneTrainer** failing to launch after its switch to Qt ([#1825](https://github.com/LykosAI/StabilityMatrix/issues/1825)) - thanks to @NeuralFault!
 - Fixed a crash when opening Stability Matrix while it was already running after an update or a restart from Settings
 - Fixed Windows notifications failing or crashing on some systems. Stability Matrix now falls back to in-app notifications
 - Fixed package launches failing silently on errors such as a duplicate entry in ComfyUI's `extra_model_paths.yaml`. The launch now shows a notification naming the file

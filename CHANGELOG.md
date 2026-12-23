@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 - Fixed **OneTrainer** failing to launch after its switch to Qt ([#1825](https://github.com/LykosAI/StabilityMatrix/issues/1825)) - thanks to @NeuralFault!
 - Fixed a crash when opening Stability Matrix while it was already running after an update or a restart from Settings
 - Fixed Windows notifications failing or crashing on some systems. Stability Matrix now falls back to in-app notifications
+- Updated **reForge** installation for the new ComfyUI backend. Updates keep the old Gradio 3 environment in `venv-gradio3`
 - Fixed package launches failing silently on errors such as a duplicate entry in ComfyUI's `extra_model_paths.yaml`. The launch now shows a notification naming the file
 - Fixed **kohya_ss v26** failing to install on Linux with a missing `pkg_resources` error [#1817](https://github.com/LykosAI/StabilityMatrix/issues/1817)
 - Fixed generation progress not updating for ComfyUI nodes that report fractional progress

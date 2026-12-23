@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 #### 🌟 Visionaries
 After a release as big as 2.17, the kindest thing we could do was slow down and mend what it shook loose: crashes traced from your reports, downloads that behave when you change your mind, and trainers that install again. Our Visionaries give us the time to do that follow-up properly. Thank you **CommissarGiygas16050**, **Waterclouds**, **MrMxyzptlk12836**, **japublicspot78364519**, **bluepopsicle**, **jweg79**, **dispenser**, **Droolguy**, **snotty**, **cusalapapen1481**, **moon_milky2843**, **CC**, **SnooSnooEternal**, **hasezou11013179**, and **Akros**. We hope the end of your year is a warm one, with plenty of good things to make. 💛
 #### 🚀 Pioneers
-To our Pioneers **Hurbie53**, **Zombop**, **Jisuren**, **Cjloha**, **Alligator1907**, **joshsciascia72**, and **okachako**: thank you for being here for the mending as well as the big reveals. And a very warm hello to **szeleszsolt122801**, who joins the Pioneers with this release. Happy holidays, all of you! 💛
+To our Pioneers **Hurbie53**, **Zombop**, **Jisuren**, **SinthCore**, **Cjloha**, **Alligator1907**, **joshsciascia72**, and **okachako**: thank you for being here for the mending as well as the big reveals. And a very warm hello to **szeleszsolt122801**, who joins the Pioneers with this release. Happy holidays, all of you! 💛
 
 ## v2.17.0
 > Full technical notes for this release: [docs.lykos.ai/stability-matrix/release-notes/2.17.0](https://docs.lykos.ai/stability-matrix/release-notes/2.17.0)

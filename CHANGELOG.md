@@ -6,29 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html).
 
 ## v2.17.1
+> Full technical notes for this release: [docs.lykos.ai/stability-matrix/release-notes/2.17.1](https://docs.lykos.ai/stability-matrix/release-notes/2.17.1)
 ### Added
 - Added **Omnichar Studio** to Packages - thanks to @imprsnst!
+- Added support for installing, updating and launching **kohya_ss v27** and newer ([#1827](https://github.com/LykosAI/StabilityMatrix/issues/1827))
 ### Changed
-- Updated **kohya_ss** to support installing, updating and launching v27 ([#1827](https://github.com/LykosAI/StabilityMatrix/issues/1827))
 - Exiting while a package install or update is in progress now asks for confirmation first
 - On Linux, Stability Matrix now exits with a clear message when no display is available, instead of crashing
 - On Linux, the interface now uses the bundled Inter font instead of the distro's default sans font, for a consistent look across distros
 - (Internal) Updated to the .NET 10 runtime
 ### Fixed
-- Fixed **OneTrainer** failing to launch after its switch to Qt ([#1825](https://github.com/LykosAI/StabilityMatrix/issues/1825)) - thanks to @NeuralFault!
 - Fixed a crash when opening Stability Matrix while it was already running after an update or a restart from Settings
-- Fixed Windows notifications failing or crashing on some systems. Stability Matrix now falls back to in-app notifications
-- Updated **reForge** installation for the new ComfyUI backend. Updates keep the old Gradio 3 environment in `venv-gradio3`
-- Fixed package launches failing silently on errors such as a duplicate entry in ComfyUI's `extra_model_paths.yaml`. The launch now shows a notification naming the file
-- Fixed **kohya_ss v26** failing to install on Linux with a missing `pkg_resources` error [#1817](https://github.com/LykosAI/StabilityMatrix/issues/1817)
-- Fixed generation progress not updating for ComfyUI nodes that report fractional progress
-- Fixed metadata scans failing on every run for models with an empty or damaged `.cm-info.json`. These now get fresh metadata, and an interrupted save can no longer leave the file damaged
 - Fixed a startup crash when the library's drive is connected but can't be read
+- Fixed crashes when cancelling queued model downloads and when download tracking files were updated during cleanup ([#1814](https://github.com/LykosAI/StabilityMatrix/issues/1814))
+- Fixed Windows notifications failing or crashing on some systems. Stability Matrix now falls back to in-app notifications
+- Fixed **OneTrainer** failing to launch after its switch to Qt ([#1825](https://github.com/LykosAI/StabilityMatrix/issues/1825)) - thanks to @NeuralFault!
+- Fixed **reForge** installs for its new ComfyUI backend. Updates keep the old Gradio 3 environment in `venv-gradio3`
+- Fixed **kohya_ss v26** failing to install on Linux with a missing `pkg_resources` error ([#1817](https://github.com/LykosAI/StabilityMatrix/issues/1817))
+- Fixed package launches failing silently on errors such as a duplicate entry in ComfyUI's `extra_model_paths.yaml`. The launch now shows a notification naming the file
 - Fixed Inference's image-to-image, image-to-video, ControlNet and IP-Adapter failing with "Invalid image file" when connected to ComfyUI on Linux or macOS from Windows
 - Fixed Inference stopping new generations right after an earlier generation failed, until Stability Matrix was restarted
-- Fixed the Civitai model browser's image viewer showing no prompt or generation settings for any image, with its info button greyed out
+- Fixed generation progress not updating for ComfyUI nodes that report fractional progress
 - Fixed CFG scale loading wrong from an image's parameters (45 instead of 4.5) when the number format uses a decimal comma, as in German or French. Images saved with such a format now also store CFG scale in a form other programs can read
-- Fixed crashes when cancelling queued model downloads and when download tracking files were updated during cleanup ([#1814](https://github.com/LykosAI/StabilityMatrix/issues/1814))
+- Fixed the CivitAI model browser's image viewer showing no prompt or generation settings for any image, with its info button greyed out
+- Fixed metadata scans failing on every run for models with an empty or damaged `.cm-info.json`. These now get fresh metadata, and an interrupted save can no longer leave the file damaged
+### Supporters
+#### 🌟 Visionaries
+After a release as big as 2.17, the kindest thing we could do was slow down and mend what it shook loose: crashes traced from your reports, downloads that behave when you change your mind, and trainers that install again. Our Visionaries give us the time to do that follow-up properly. Thank you **CommissarGiygas16050**, **Waterclouds**, **MrMxyzptlk12836**, **japublicspot78364519**, **bluepopsicle**, **jweg79**, **dispenser**, **Droolguy**, **snotty**, **cusalapapen1481**, **moon_milky2843**, **CC**, **SnooSnooEternal**, **hasezou11013179**, and **Akros**. We hope the end of your year is a warm one, with plenty of good things to make. 💛
+#### 🚀 Pioneers
+To our Pioneers **Hurbie53**, **Zombop**, **Jisuren**, **SinthCore**, **Cjloha**, **Alligator1907**, **joshsciascia72**, and **okachako**: thank you for being here for the mending as well as the big reveals. And a very warm hello to **szeleszsolt122801**, who joins the Pioneers with this release. Happy holidays, all of you! 💛
 
 ## v2.17.0
 > Full technical notes for this release: [docs.lykos.ai/stability-matrix/release-notes/2.17.0](https://docs.lykos.ai/stability-matrix/release-notes/2.17.0)

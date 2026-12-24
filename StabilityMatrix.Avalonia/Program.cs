@@ -125,14 +125,30 @@ public static class Program
         HandleUpdateReplacement();
         HandleUpdateCleanup();
 
+        // Avalonia on Linux runs on X11 (XWayland under Wayland) and throws "XOpenDisplay failed" without one
+        if (Compat.IsLinux && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")))
+        {
+            Console.Error.WriteLine(
+                "No display found: the DISPLAY environment variable is not set. "
+                    + "Stability Matrix needs a desktop session with X11 or XWayland."
+            );
+            Environment.Exit(1);
+        }
+
         // Single-instance check: if another instance is running, signal it to show and exit
-        if (Args.WaitForExitPid is null && !Compat.IsMacOS)
+        if (!Compat.IsMacOS)
         {
             singleInstanceMutex = new Mutex(true, "StabilityMatrix_SingleInstance", out var createdNew);
             if (!createdNew)
             {
-                SignalExistingInstanceAndExit();
-                return;
+                if (Args.WaitForExitPid is null)
+                {
+                    SignalExistingInstanceAndExit();
+                    return;
+                }
+
+                // Relaunched by an update or restart: the previous process may still hold the mutex
+                AcquireMutexFromExitingInstance(singleInstanceMutex, TimeSpan.FromSeconds(30));
             }
         }
 
@@ -157,6 +173,27 @@ public static class Program
         }
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+
+    /// <summary>
+    /// Waits for the single-instance mutex held by a process that is shutting down.
+    /// </summary>
+    private static void AcquireMutexFromExitingInstance(Mutex mutex, TimeSpan timeout)
+    {
+        try
+        {
+            if (!mutex.WaitOne(timeout))
+            {
+                Logger.Warn(
+                    "Timed out ({Timeout:g}) waiting for the previous instance to release the single-instance mutex",
+                    timeout
+                );
+            }
+        }
+        catch (AbandonedMutexException)
+        {
+            // The previous process exited without releasing it; this thread owns it now.
+        }
     }
 
     /// <summary>

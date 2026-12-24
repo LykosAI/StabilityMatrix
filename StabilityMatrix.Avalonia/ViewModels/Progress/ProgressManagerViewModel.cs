@@ -56,6 +56,12 @@ public partial class ProgressManagerViewModel : PageViewModelBase
 
     public AvaloniaList<NotificationItemViewModel> NotificationItems { get; } = new();
 
+    /// <summary>
+    /// Whether a package install, update or other package modification is still running.
+    /// </summary>
+    public bool HasRunningPackageModifications =>
+        ProgressItems.OfType<PackageInstallProgressItemViewModel>().Any(item => item.IsRunning);
+
     [ObservableProperty]
     private bool isOpen;
 

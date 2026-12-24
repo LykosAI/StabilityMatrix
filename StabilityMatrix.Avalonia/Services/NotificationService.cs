@@ -147,10 +147,10 @@ public class NotificationService(
                 }
 
                 // Show native notification — native click is not wired in v1; entry is still in the activity panel.
-                await nativeManager.ShowNotification(
-                    notification,
-                    expiration is null ? null : DateTimeOffset.Now.Add(expiration.Value)
-                );
+                if (!await TryShowNativeAsync(nativeManager, notification, expiration))
+                {
+                    ShowToastFromEntry(entry, expiration, isPersistent);
+                }
 
                 break;
             }
@@ -160,6 +160,36 @@ public class NotificationService(
             default:
                 logger.LogError("Unknown notification option {Option}", option);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Shows a native notification. On failure, native notifications are disabled for the rest of the session.
+    /// </summary>
+    private async Task<bool> TryShowNativeAsync(
+        INotificationManager nativeManager,
+        DesktopNotifications.Notification notification,
+        TimeSpan? expiration
+    )
+    {
+        // WindowsNotificationManager tracks shown toasts in a Dictionary without locking
+        using var _ = await nativeNotificationManagerLock.LockAsync();
+
+        try
+        {
+            await nativeManager.ShowNotification(
+                notification,
+                expiration is null ? null : DateTimeOffset.Now.Add(expiration.Value)
+            );
+            return true;
+        }
+        catch (Exception e)
+        {
+            // Toast COM failures (access denied, unregistered app) repeat on every call, and a failed
+            // concurrent update can leave the manager's Dictionary corrupt, so stop using it.
+            logger.LogWarning(e, "Native notification failed, using in-app notifications for this session");
+            nativeNotificationManager = null;
+            return false;
         }
     }
 

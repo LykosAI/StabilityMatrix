@@ -313,6 +313,42 @@ public class MetadataImportServiceTests
     }
 
     [TestMethod]
+    public async Task ScanDirectoryForMissingInfo_UnreadableSidecars_AreReplacedByMatch()
+    {
+        var tempRoot = CreateTempDirectory();
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(tempRoot, "empty.safetensors"), "file 1");
+            await File.WriteAllTextAsync(Path.Combine(tempRoot, "empty.cm-info.json"), "");
+            await File.WriteAllTextAsync(Path.Combine(tempRoot, "corrupt.safetensors"), "file 2");
+            await File.WriteAllTextAsync(
+                Path.Combine(tempRoot, "corrupt.cm-info.json"),
+                """{"ModelId":1,"AuthorUsername":Kname"}"""
+            );
+
+            var service = CreateMetadataImportService();
+            ConfigureCivitLookupForAnyHash(service.Api);
+
+            var scanResult = await service.Instance.ScanDirectoryForMissingInfo(new DirectoryPath(tempRoot));
+
+            Assert.AreEqual(2, scanResult.Found);
+            Assert.AreEqual(0, scanResult.Failed);
+            foreach (var name in new[] { "empty", "corrupt" })
+            {
+                var onDisk = ConnectedModelInfo.FromJson(
+                    await File.ReadAllTextAsync(Path.Combine(tempRoot, $"{name}.cm-info.json"))
+                );
+                Assert.IsTrue(onDisk!.IsConnected, name);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [TestMethod]
     public async Task GetMetadataForFile_ExplicitRequest_RunsForOptedOutModelAndClearsOptOut()
     {
         var tempRoot = CreateTempDirectory();

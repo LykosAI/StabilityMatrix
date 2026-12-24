@@ -51,6 +51,11 @@
     </controls:AppWindowBase.Styles>
 
     <Grid RowDefinitions="Auto,Auto,Auto,*">
+        <controls:SnowfallControl
+            Grid.RowSpan="4"
+            IsPlaying="{Binding IsActive, RelativeSource={RelativeSource FindAncestor, AncestorType=Window}}"
+            IsVisible="{Binding IsSnowing}" />
+
         <Grid
             Name="TitleBarHost"
             Background="Transparent"
@@ -79,6 +84,20 @@
                     </OnPlatform>
                 </Image.IsVisible>
             </Image>
+            <Panel HorizontalAlignment="Left" IsHitTestVisible="False">
+                <Panel.IsVisible>
+                    <OnPlatform Default="False">
+                        <On Content="True" Options="Windows" />
+                    </OnPlatform>
+                </Panel.IsVisible>
+                <Image
+                    Width="16"
+                    Margin="16,1,0,0"
+                    VerticalAlignment="Top"
+                    IsVisible="{Binding IsHolidayModeActive}"
+                    RenderOptions.BitmapInterpolationMode="HighQuality"
+                    Source="/Assets/santahat.png" />
+            </Panel>
             <TextBlock
                 Grid.Column="1"
                 VerticalAlignment="Center"

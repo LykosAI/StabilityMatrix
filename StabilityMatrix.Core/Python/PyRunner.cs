@@ -200,6 +200,11 @@ public class PyRunner : IPyRunner
             throw new FileNotFoundException("Python linked library not found", installation.PythonDllPath);
         }
 
+        // The Windows Python is x64, so an arm64 process can't load its DLL.
+        // Installing and running packages only needs python.exe, which works under emulation.
+        if (Compat.IsWindows && Compat.IsArm)
+            return;
+
         Runtime.PythonDLL = installation.PythonDllPath;
         PythonEngine.PythonHome = installation.InstallPath;
         PythonEngine.Initialize();

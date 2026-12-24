@@ -130,11 +130,18 @@ jobs:
 
           
   release-windows:
-    name: Release (win-x64)
+    name: Release (${{ matrix.platform-id }})
+    strategy:
+      matrix:
+        include:
+          - platform-id: win-x64
+            os: windows-latest
+          - platform-id: win-arm64
+            os: windows-11-arm
     env:
-      platform-id: win-x64
+      platform-id: ${{ matrix.platform-id }}
       out-name: StabilityMatrix.exe
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     # Binds the OIDC subject to the environment (branch-agnostic), so releases from
     # any branch (main, dev, ...) match a single federated credential.
     environment: release
@@ -371,6 +378,7 @@ jobs:
       - name: Zip Artifacts
         run: |
           cd StabilityMatrix-win-x64 && zip -r ../StabilityMatrix-win-x64.zip ./. && cd $OLDPWD
+          cd StabilityMatrix-win-arm64 && zip -r ../StabilityMatrix-win-arm64.zip ./. && cd $OLDPWD
           cd StabilityMatrix-linux-x64 && zip -r ../StabilityMatrix-linux-x64.zip ./. && cd $OLDPWD
           unzip "StabilityMatrix-osx-arm64-dmg/StabilityMatrix-osx-arm64-dmg.zip"
 
@@ -382,6 +390,7 @@ jobs:
         with:
           files: |
             StabilityMatrix-win-x64.zip
+            StabilityMatrix-win-arm64.zip
             StabilityMatrix-linux-x64.zip
             StabilityMatrix-macos-arm64.dmg
           fail_on_unmatched_files: true
@@ -417,6 +426,7 @@ jobs:
       - name: Zip Artifacts
         run: |
           cd StabilityMatrix-win-x64 && zip -r ../StabilityMatrix-win-x64.zip ./. && cd $OLDPWD
+          cd StabilityMatrix-win-arm64 && zip -r ../StabilityMatrix-win-arm64.zip ./. && cd $OLDPWD
           cd StabilityMatrix-linux-x64 && zip -r ../StabilityMatrix-linux-x64.zip ./. && cd $OLDPWD
           unzip "StabilityMatrix-osx-arm64-dmg/StabilityMatrix-osx-arm64-dmg.zip"
 
@@ -429,6 +439,13 @@ jobs:
           else
             echo "StabilityMatrix-win-x64.zip found"
             sha256sum StabilityMatrix-win-x64.zip
+          fi
+          if [ ! -f StabilityMatrix-win-arm64.zip ]; then
+            echo "StabilityMatrix-win-arm64.zip not found"
+            exit 1
+          else
+            echo "StabilityMatrix-win-arm64.zip found"
+            sha256sum StabilityMatrix-win-arm64.zip
           fi
           if [ ! -f StabilityMatrix-linux-x64.zip ]; then
             echo "StabilityMatrix-linux-x64.zip not found"

@@ -101,7 +101,7 @@ internal static class Assets
     public static RemoteResource PythonDownloadUrl =>
         Compat.Switch(
             (
-                PlatformKind.Windows | PlatformKind.X64,
+                PlatformKind.Windows,
                 new RemoteResource
                 {
                     Url = new Uri("https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip"),
@@ -138,7 +138,7 @@ internal static class Assets
     public static RemoteResource FfmpegDownloadUrl =>
         Compat.Switch(
             (
-                PlatformKind.Windows | PlatformKind.X64,
+                PlatformKind.Windows,
                 new RemoteResource
                 {
                     // BtbN LGPL build - ffmpeg-n7.1-latest-win64-lgpl-7.1

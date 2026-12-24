@@ -10,7 +10,11 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'LykosAI/StabilityMatrix' || github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-latest, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v3

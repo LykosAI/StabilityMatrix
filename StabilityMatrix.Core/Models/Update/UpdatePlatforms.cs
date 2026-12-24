@@ -8,6 +8,9 @@ public record UpdatePlatforms
     [JsonPropertyName("win-x64")]
     public UpdateInfo? WindowsX64 { get; init; }
 
+    [JsonPropertyName("win-arm64")]
+    public UpdateInfo? WindowsArm64 { get; init; }
+
     [JsonPropertyName("linux-x64")]
     public UpdateInfo? LinuxX64 { get; init; }
 
@@ -18,7 +21,7 @@ public record UpdatePlatforms
     {
         if (Compat.IsWindows)
         {
-            return WindowsX64;
+            return Compat.IsArm ? WindowsArm64 : WindowsX64;
         }
 
         if (Compat.IsLinux)

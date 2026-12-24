@@ -16,6 +16,9 @@ public class Wan2GpRocmProfile : RocmPackageProfile
     private const string AiterCommit = "f0966b0aed0b38198e2e1ca1cff8cca343bbcb7e";
     private const string FlashAttentionCommit = "0fe4615ffa4f027f0682c6d7272aa660652ded73";
 
+    private const string WindowsAiterUrl =
+        "https://github.com/0xDELUXA/flash-attention/releases/download/v2.8.4_win-rocm/amd_aiter-0.0.0-py3-none-win_amd64.whl";
+
     private const string WindowsFlashAttentionUrl =
         "https://github.com/0xDELUXA/flash-attention/releases/download/v2.8.4_win-rocm/flash_attn-2.8.4-py3-none-win_amd64.whl";
 
@@ -94,7 +97,11 @@ public class Wan2GpRocmProfile : RocmPackageProfile
     {
         if (Compat.IsWindows)
         {
-            return [new PipInstallStep { Name = "FlashAttention 2", Arguments = [WindowsFlashAttentionUrl] }];
+            return
+            [
+                new PipInstallStep { Name = "AITER", Arguments = [WindowsAiterUrl] },
+                new PipInstallStep { Name = "FlashAttention 2", Arguments = [WindowsFlashAttentionUrl] },
+            ];
         }
 
         return

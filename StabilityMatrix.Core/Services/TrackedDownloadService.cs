@@ -60,7 +60,19 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
             if (!downloadsDir.Exists)
                 return;
 
-            LoadInProgressDownloads(downloadsDir);
+            try
+            {
+                LoadInProgressDownloads(downloadsDir);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A disconnected or locked drive can report the folder as present and still fail to list it
+                logger.LogWarning(
+                    e,
+                    "Could not load in-progress downloads from {DownloadsDir}",
+                    downloadsDir.FullPath
+                );
+            }
         });
 
         MaxConcurrentDownloads = settingsManager.Settings.MaxConcurrentDownloads;
@@ -441,7 +453,8 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
 
     private void LoadInProgressDownloads(DirectoryPath downloadsDir)
     {
-        logger.LogDebug("Indexing in-progress downloads at {DownloadsDir}...", downloadsDir);
+        // FullPath, since DirectoryPath is IEnumerable and the log formatter would list its contents
+        logger.LogDebug("Indexing in-progress downloads at {DownloadsDir}...", downloadsDir.FullPath);
 
         var jsonFiles = downloadsDir.Info.EnumerateFiles("*.json", EnumerationOptionConstants.TopLevelOnly);
 

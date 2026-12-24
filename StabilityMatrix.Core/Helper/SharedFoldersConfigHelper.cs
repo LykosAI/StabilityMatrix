@@ -1,6 +1,7 @@
 ﻿using StabilityMatrix.Core.Extensions;
 using StabilityMatrix.Core.Models.Packages;
 using StabilityMatrix.Core.Models.Packages.Config;
+using YamlDotNet.Core;
 
 namespace StabilityMatrix.Core.Helper;
 
@@ -40,12 +41,14 @@ public static class SharedFoldersConfigHelper
             FileShare.None
         );
 
-        await UpdateConfigFileForSharedAsync(
-                layout,
-                packageRootDirectory,
-                sharedModelsDirectory,
-                stream,
-                cancellationToken
+        await WithConfigPathInErrorsAsync(configPath, () =>
+                UpdateConfigFileForSharedAsync(
+                    layout,
+                    packageRootDirectory,
+                    sharedModelsDirectory,
+                    stream,
+                    cancellationToken
+                )
             )
             .ConfigureAwait(false);
     }
@@ -126,8 +129,25 @@ public static class SharedFoldersConfigHelper
             FileShare.None
         );
 
-        await UpdateConfigFileForDefaultAsync(layout, packageRootDirectory, stream, cancellationToken)
+        await WithConfigPathInErrorsAsync(configPath, () =>
+                UpdateConfigFileForDefaultAsync(layout, packageRootDirectory, stream, cancellationToken)
+            )
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Adds the config file path to YAML parse errors, since the strategies only see a stream.
+    /// </summary>
+    private static async Task WithConfigPathInErrorsAsync(string configPath, Func<Task> update)
+    {
+        try
+        {
+            await update().ConfigureAwait(false);
+        }
+        catch (YamlException e)
+        {
+            throw new YamlException(e.Start, e.End, $"{configPath}: {e.Message}", e);
+        }
     }
 
     /// <summary>

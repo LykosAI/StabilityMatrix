@@ -65,9 +65,6 @@ public class MetadataImportService(
             );
 
             var fileNameWithoutExtension = checkpointFilePath.NameWithoutExtension;
-            var cmInfoPath = checkpointFilePath.Directory?.JoinFile(
-                $"{fileNameWithoutExtension}.cm-info.json"
-            );
 
             var hashProgress = new Progress<ProgressReport>(report =>
             {
@@ -83,7 +80,7 @@ public class MetadataImportService(
 
             try
             {
-                var blake3 = await GetBlake3Hash(cmInfoPath, checkpointFilePath, hashProgress)
+                var blake3 = await GetBlake3Hash(existingCmInfo, checkpointFilePath, hashProgress)
                     .ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(blake3))
                 {
@@ -182,7 +179,7 @@ public class MetadataImportService(
     /// (categories, an edited name) keeps the model eligible; its contents survive the match
     /// via <see cref="MergeRemoteMetadata"/>.
     /// </summary>
-    private static async Task<(bool Eligible, ConnectedModelInfo? Existing)> GetSearchEligibilityAsync(
+    private async Task<(bool Eligible, ConnectedModelInfo? Existing)> GetSearchEligibilityAsync(
         FilePath modelFile
     )
     {
@@ -194,16 +191,8 @@ public class MetadataImportService(
             return (true, null);
         }
 
-        ConnectedModelInfo? existing;
-        try
-        {
-            existing = await ReadConnectedModelInfo(cmInfoPath).ConfigureAwait(false);
-        }
-        catch (JsonException)
-        {
-            // Unreadable sidecar: treat as no metadata, the match will replace it
-            return (true, null);
-        }
+        // An unreadable sidecar counts as no metadata; the match replaces it
+        var existing = await ReadConnectedModelInfo(cmInfoPath).ConfigureAwait(false);
 
         if (existing is null)
         {
@@ -229,15 +218,7 @@ public class MetadataImportService(
             )
         )
         {
-            ConnectedModelInfo? cmInfo;
-            try
-            {
-                cmInfo = await ReadConnectedModelInfo(cmInfoPath).ConfigureAwait(false);
-            }
-            catch (JsonException)
-            {
-                cmInfo = null;
-            }
+            var cmInfo = await ReadConnectedModelInfo(cmInfoPath).ConfigureAwait(false);
             if (cmInfo == null)
                 continue;
 
@@ -426,7 +407,7 @@ public class MetadataImportService(
                 )
             );
         });
-        var blake3 = await GetBlake3Hash(cmInfoPath, filePath, hashProgress).ConfigureAwait(false);
+        var blake3 = await GetBlake3Hash(existingCmInfo, filePath, hashProgress).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(blake3))
         {
@@ -537,26 +518,33 @@ public class MetadataImportService(
         return refreshedCmInfo;
     }
 
-    private static async Task<ConnectedModelInfo?> ReadConnectedModelInfo(FilePath cmInfoPath)
+    /// <summary>
+    /// Reads a <c>.cm-info.json</c> sidecar, or returns null if it is empty or not valid JSON.
+    /// </summary>
+    private async Task<ConnectedModelInfo?> ReadConnectedModelInfo(FilePath cmInfoPath)
     {
-        return JsonSerializer.Deserialize<ConnectedModelInfo>(
-            await cmInfoPath.ReadAllTextAsync().ConfigureAwait(false)
-        );
+        try
+        {
+            return JsonSerializer.Deserialize<ConnectedModelInfo>(
+                await cmInfoPath.ReadAllTextAsync().ConfigureAwait(false)
+            );
+        }
+        catch (JsonException e)
+        {
+            logger.LogWarning("Ignoring unreadable metadata file {Path}: {Message}", cmInfoPath, e.Message);
+            return null;
+        }
     }
 
     private static async Task<string?> GetBlake3Hash(
-        FilePath? cmInfoPath,
+        ConnectedModelInfo? cmInfo,
         FilePath checkpointFilePath,
         IProgress<ProgressReport> hashProgress
     )
     {
-        if (!string.IsNullOrWhiteSpace(cmInfoPath?.ToString()) && File.Exists(cmInfoPath))
+        if (!string.IsNullOrWhiteSpace(cmInfo?.Hashes?.BLAKE3))
         {
-            var cmInfo = await ReadConnectedModelInfo(cmInfoPath).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(cmInfo?.Hashes?.BLAKE3))
-            {
-                return cmInfo.Hashes.BLAKE3;
-            }
+            return cmInfo.Hashes.BLAKE3;
         }
 
         // No stored hash (fresh file, or an import source that only records SHA256) - hash the file

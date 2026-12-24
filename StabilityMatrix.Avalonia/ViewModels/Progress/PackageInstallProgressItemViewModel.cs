@@ -36,6 +36,8 @@ public class PackageInstallProgressItemViewModel : ProgressItemViewModelBase
         packageModificationRunner.ProgressChanged += PackageModificationRunnerOnProgressChanged;
     }
 
+    public bool IsRunning => packageModificationRunner.IsRunning;
+
     private void PackageModificationRunnerOnProgressChanged(object? sender, ProgressReport e)
     {
         Progress.Value = e.Percentage;

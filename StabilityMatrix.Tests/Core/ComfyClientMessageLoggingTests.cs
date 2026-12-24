@@ -92,6 +92,19 @@ public class ComfyClientMessageLoggingTests
         Assert.AreEqual(1, LogsAtOrAbove(LogLevel.Warn).Length);
     }
 
+    [TestMethod]
+    public void HandleTextMessage_ProgressWithFractionalMax_DoesNotError()
+    {
+        // Sent by ComfyUI for a node that passes a float total to its ProgressBar
+        CreateClient()
+            .HandleTextMessage(
+                """{"type": "progress", "data": {"value": 67, "max": 73.05, "prompt_id": "b0fe8399-b2b9-4dc9-93ed-28053bf74409", "node": "10"}}"""
+            );
+        LogManager.Flush();
+
+        Assert.AreEqual(0, LogsAtOrAbove(LogLevel.Error).Length);
+    }
+
     [DataTestMethod]
     [DataRow("execution_success", ComfyWebSocketResponseType.ExecutionSuccess)]
     [DataRow("execution_interrupted", ComfyWebSocketResponseType.ExecutionInterrupted)]

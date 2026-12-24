@@ -476,7 +476,8 @@ public sealed class App : Application
             provider.GetRequiredService<IDocumentationNavigationService>(),
             provider.GetRequiredService<Lazy<IDistributedSubscriber<string, Uri>>>(),
             provider.GetRequiredService<IUvCacheService>(),
-            provider.GetRequiredService<IUvCachePurgeRunner>()
+            provider.GetRequiredService<IUvCachePurgeRunner>(),
+            provider.GetRequiredService<RunningPackageService>()
         )
         {
             Pages =

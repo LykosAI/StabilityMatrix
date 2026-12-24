@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 ### Added
 - Added **Omnichar Studio** to Packages - thanks to @imprsnst!
 - Added support for installing, updating and launching **kohya_ss v27** and newer ([#1827](https://github.com/LykosAI/StabilityMatrix/issues/1827))
+- **Holiday Mode** now brings falling snow and a Santa hat for the logo, and lasts until January 15. Turn it off in **Settings → Appearance**
 ### Changed
 - Exiting while a package install or update is in progress now asks for confirmation first
 - On Linux, Stability Matrix now exits with a clear message when no display is available, instead of crashing

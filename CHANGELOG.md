@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 - Fixed Inference's image-to-image, image-to-video, ControlNet and IP-Adapter failing with "Invalid image file" when connected to ComfyUI on Linux or macOS from Windows
 - Fixed Inference stopping new generations right after an earlier generation failed, until Stability Matrix was restarted
 - Fixed generation progress not updating for ComfyUI nodes that report fractional progress
+- Fixed the Inference dimension presets wrapping to two columns with wider fonts, such as the default font on Linux
 - Fixed CFG scale loading wrong from an image's parameters (45 instead of 4.5) when the number format uses a decimal comma, as in German or French. Images saved with such a format now also store CFG scale in a form other programs can read
 - Fixed the CivitAI model browser's image viewer showing no prompt or generation settings for any image, with its info button greyed out
 - Fixed metadata scans failing on every run for models with an empty or damaged `.cm-info.json`. These now get fresh metadata, and an interrupted save can no longer leave the file damaged

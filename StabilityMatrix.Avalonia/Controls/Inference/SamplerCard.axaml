@@ -321,32 +321,28 @@
                                                                 TextAlignment="Center" />
                                                         </StackPanel>
                                                     </Button>
-                                                    <ItemsRepeater
-                                                        Grid.Row="0"
-                                                        MaxWidth="300"
-                                                        ItemsSource="{Binding GroupedResolutionsByAspectRatio}">
-                                                        <ItemsRepeater.Layout>
-                                                            <StackLayout Orientation="Vertical" />
-                                                        </ItemsRepeater.Layout>
-                                                        <ItemsRepeater.ItemTemplate>
+                                                    <ItemsControl Grid.Row="0" ItemsSource="{Binding GroupedResolutionsByAspectRatio}">
+                                                        <ItemsControl.ItemTemplate>
                                                             <DataTemplate>
                                                                 <DataTemplate.DataType>
                                                                     <x:Type x:TypeArguments="x:String, generic1:List(system:String)" TypeName="generic:KeyValuePair" />
                                                                 </DataTemplate.DataType>
-                                                                <Grid MaxWidth="300" RowDefinitions="Auto,*">
+                                                                <Grid RowDefinitions="Auto,*">
                                                                     <TextBlock
                                                                         Margin="0,8,0,4"
                                                                         FontSize="16"
                                                                         FontWeight="Light"
                                                                         Text="{Binding Key}" />
-                                                                    <ItemsRepeater Grid.Row="1" ItemsSource="{Binding Value}">
-                                                                        <ItemsRepeater.Layout>
-                                                                            <WrapLayout
-                                                                                HorizontalSpacing="8"
-                                                                                Orientation="Horizontal"
-                                                                                VerticalSpacing="8" />
-                                                                        </ItemsRepeater.Layout>
-                                                                        <ItemsRepeater.ItemTemplate>
+                                                                    <ItemsControl Grid.Row="1" ItemsSource="{Binding Value}">
+                                                                        <ItemsControl.ItemsPanel>
+                                                                            <ItemsPanelTemplate>
+                                                                                <UniformGrid
+                                                                                    ColumnSpacing="8"
+                                                                                    Columns="3"
+                                                                                    RowSpacing="8" />
+                                                                            </ItemsPanelTemplate>
+                                                                        </ItemsControl.ItemsPanel>
+                                                                        <ItemsControl.ItemTemplate>
                                                                             <DataTemplate DataType="{x:Type system:String}">
                                                                                 <Button
                                                                                     HorizontalAlignment="Stretch"
@@ -355,12 +351,12 @@
                                                                                     CommandParameter="{Binding}"
                                                                                     Content="{Binding}" />
                                                                             </DataTemplate>
-                                                                        </ItemsRepeater.ItemTemplate>
-                                                                    </ItemsRepeater>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
                                                                 </Grid>
                                                             </DataTemplate>
-                                                        </ItemsRepeater.ItemTemplate>
-                                                    </ItemsRepeater>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
                                                 </Grid>
                                             </controls:BetterFlyout>
                                         </Button.Flyout>

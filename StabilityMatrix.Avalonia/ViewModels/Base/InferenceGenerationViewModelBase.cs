@@ -312,19 +312,6 @@ public abstract partial class InferenceGenerationViewModelBase
         // Connect preview image handler
         client.PreviewImageReceived += OnPreviewImageReceived;
 
-        // Register to interrupt if user cancels. Disposed on every exit: the Generate command
-        // cancels the previous run's token on its next execute, and ComfyUI's /interrupt is global.
-        await using var promptInterrupt = cancellationToken.Register(() =>
-        {
-            Logger.Info("Cancelling prompt");
-            client
-                .InterruptPromptAsync(new CancellationTokenSource(5000).Token)
-                .SafeFireAndForget(ex =>
-                {
-                    Logger.Warn(ex, "Error while interrupting prompt");
-                });
-        });
-
         ComfyTask? promptTask = null;
 
         try
@@ -378,7 +365,7 @@ public abstract partial class InferenceGenerationViewModelBase
             // Wait for prompt to finish
             try
             {
-                await promptTask.Task.WaitAsync(cancellationToken);
+                await client.WaitForPromptAsync(promptTask, cancellationToken);
                 Logger.Debug($"Prompt task {promptTask.Id} finished");
             }
             catch (ComfyNodeException e)
@@ -405,9 +392,6 @@ public abstract partial class InferenceGenerationViewModelBase
                 );
                 return;
             }
-
-            // Disable cancellation
-            await promptInterrupt.DisposeAsync();
 
             if (args.ClearOutputImages)
             {

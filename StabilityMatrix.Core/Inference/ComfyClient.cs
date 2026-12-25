@@ -375,11 +375,16 @@ public class ComfyClient : InferenceClientBase
         await webSocketClient.Stop(WebSocketCloseStatus.NormalClosure, string.Empty).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Queues a prompt. If cancelled while the request is in flight, interrupts ComfyUI before throwing.
+    /// </summary>
     public async Task<ComfyTask> QueuePromptAsync(
         Dictionary<string, ComfyNode> nodes,
         CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Registered before posting, since ComfyUI can send this prompt's websocket messages
         // before the /prompt response arrives, such as when every node is cached.
         var request = new ComfyPromptRequest
@@ -395,9 +400,15 @@ public class ComfyClient : InferenceClientBase
         {
             result = await comfyApi.PostPrompt(request, cancellationToken).ConfigureAwait(false);
         }
-        catch
+        catch (Exception e)
         {
             UnregisterPromptTask(task);
+
+            // ComfyUI may have accepted the prompt before the request was aborted
+            if (e is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            {
+                await InterruptCancelledPromptAsync(task).ConfigureAwait(false);
+            }
             throw;
         }
 
@@ -409,6 +420,39 @@ public class ComfyClient : InferenceClientBase
         // The server assigned its own id
         UnregisterPromptTask(task);
         return RegisterPromptTask(result.PromptId);
+    }
+
+    /// <summary>
+    /// Waits for a queued prompt to finish. If cancelled, interrupts ComfyUI before throwing.
+    /// </summary>
+    /// <exception cref="ComfyNodeException">A node failed while executing the prompt</exception>
+    public async Task WaitForPromptAsync(ComfyTask task, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await task.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await InterruptCancelledPromptAsync(task).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task InterruptCancelledPromptAsync(ComfyTask task)
+    {
+        Logger.Info("Prompt {PromptId} cancelled, interrupting ComfyUI", task.Id);
+
+        // The caller's token is already cancelled
+        using var interruptCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await InterruptPromptAsync(interruptCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            Logger.Warn(e, "Failed to interrupt prompt {PromptId}", task.Id);
+        }
     }
 
     private ComfyTask RegisterPromptTask(string promptId)

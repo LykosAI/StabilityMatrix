@@ -2,6 +2,7 @@ using NSubstitute;
 using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.Cache;
 using StabilityMatrix.Core.Models;
+using StabilityMatrix.Core.Models.FileInterfaces;
 using StabilityMatrix.Core.Models.Packages;
 using StabilityMatrix.Core.Python;
 using StabilityMatrix.Core.Services;
@@ -12,15 +13,35 @@ namespace StabilityMatrix.Tests.Models.Packages;
 [TestClass]
 public class ReforgeSharedFolderTests
 {
-    private readonly Reforge reforge = new(
-        Substitute.For<IGithubApiCache>(),
-        Substitute.For<ISettingsManager>(),
-        Substitute.For<IDownloadService>(),
-        Substitute.For<IPrerequisiteHelper>(),
-        Substitute.For<IPyInstallationManager>(),
-        Substitute.For<IPipWheelService>(),
-        Substitute.For<IRocmPackageHelper>()
-    );
+    private string tempDir = null!;
+    private string modelsDir = null!;
+    private DirectoryPath installDir = null!;
+    private Reforge reforge = null!;
+
+    [TestInitialize]
+    public void Initialize()
+    {
+        tempDir = Path.Combine(Path.GetTempPath(), $"sm-reforge-shared-{Guid.NewGuid():N}");
+        modelsDir = Path.Combine(tempDir, "Models");
+        Directory.CreateDirectory(modelsDir);
+        installDir = new DirectoryPath(tempDir, "Packages", "reForge");
+        installDir.Create();
+
+        var settings = Substitute.For<ISettingsManager>();
+        settings.ModelsDirectory.Returns(modelsDir);
+        reforge = new Reforge(
+            Substitute.For<IGithubApiCache>(),
+            settings,
+            Substitute.For<IDownloadService>(),
+            Substitute.For<IPrerequisiteHelper>(),
+            Substitute.For<IPyInstallationManager>(),
+            Substitute.For<IPipWheelService>(),
+            Substitute.For<IRocmPackageHelper>()
+        );
+    }
+
+    [TestCleanup]
+    public void Cleanup() => TempFiles.DeleteDirectory(tempDir);
 
     [TestMethod]
     public void SharedFolders_UseCurrentBackendPaths()
@@ -58,6 +79,65 @@ public class ReforgeSharedFolderTests
         var paths = reforge.SharedFolders!.Values.SelectMany(paths => paths).ToList();
 
         CollectionAssert.AllItemsAreUnique(paths);
+    }
+
+    [TestMethod]
+    public async Task SetupModelFolders_RemovesObsoleteLinksAndCreatesCurrentLinks()
+    {
+        Directory.CreateDirectory(Path.Combine(modelsDir, "DiffusionModels"));
+        Directory.CreateDirectory(Path.Combine(modelsDir, "TextEncoders"));
+        Directory.CreateDirectory(Path.Combine(modelsDir, "ControlNet"));
+        Directory.CreateDirectory(Path.Combine(modelsDir, "IpAdapter"));
+
+        CreateLink("models/Stable-diffusion/unet", "DiffusionModels");
+        CreateLink("models/text_encoder", "TextEncoders");
+        CreateLink("models/controlnet/ControlNet", "ControlNet");
+        CreateLink("models/controlnet/IpAdapter", "IpAdapter");
+
+        await reforge.SetupModelFolders(installDir, SharedFolderMethod.Symlink);
+
+        Assert.IsFalse(IsLink("models/Stable-diffusion/unet"));
+        Assert.IsFalse(IsLink("models/text_encoder"));
+        Assert.IsFalse(IsLink("models/controlnet/IpAdapter"));
+        Assert.IsTrue(IsLink("models/diffusion_models"));
+        Assert.IsTrue(IsLink("models/text_encoders"));
+        Assert.IsTrue(IsLink("models/ControlNet/ControlNet"));
+        Assert.IsTrue(IsLink("models/ipadapter/IpAdapter"));
+
+        CreateLink("models/text_encoder", "TextEncoders");
+        await reforge.RemoveModelFolderLinks(installDir, SharedFolderMethod.Symlink);
+
+        Assert.IsFalse(IsLink("models/text_encoder"));
+        Assert.IsFalse(IsLink("models/text_encoders"));
+    }
+
+    [TestMethod]
+    public async Task SetupModelFolders_LeavesObsoleteRealDirectoryAlone()
+    {
+        Directory.CreateDirectory(Path.Combine(modelsDir, "DiffusionModels"));
+        var realDirectory = Path.Combine(installDir.FullPath, "models", "Stable-diffusion", "unet");
+        Directory.CreateDirectory(realDirectory);
+        var marker = Path.Combine(realDirectory, "marker.txt");
+        await File.WriteAllTextAsync(marker, "keep me");
+
+        await reforge.SetupModelFolders(installDir, SharedFolderMethod.Symlink);
+
+        Assert.IsTrue(Directory.Exists(realDirectory));
+        Assert.IsFalse(IsLink("models/Stable-diffusion/unet"));
+        Assert.AreEqual("keep me", await File.ReadAllTextAsync(marker));
+        Assert.IsTrue(IsLink("models/diffusion_models"));
+    }
+
+    private string ComposePath(string relativePath) =>
+        Path.Combine(installDir.FullPath, relativePath.Replace('/', Path.DirectorySeparatorChar));
+
+    private bool IsLink(string relativePath) => new DirectoryPath(ComposePath(relativePath)).IsSymbolicLink;
+
+    private void CreateLink(string relativePath, string targetName)
+    {
+        var link = ComposePath(relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        TempFiles.CreateDirectoryLink(link, Path.Combine(modelsDir, targetName));
     }
 
     private static string SinglePath(

@@ -4,6 +4,7 @@ using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.Cache;
 using StabilityMatrix.Core.Helper.HardwareInfo;
 using StabilityMatrix.Core.Models;
+using StabilityMatrix.Core.Models.FileInterfaces;
 using StabilityMatrix.Core.Models.Progress;
 using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
@@ -80,6 +81,60 @@ public class Reforge(
             [SharedFolderType.GeometryEstimation] = ["models/geometry_estimation"],
             [SharedFolderType.BackgroundRemoval] = ["models/background_removal"],
         };
+
+    private static readonly string[] ObsoleteSharedFolderPaths =
+    [
+        "models/Stable-diffusion/unet",
+        "models/text_encoder",
+        "models/controlnet/ControlNet",
+        "models/controlnet/T2IAdapter",
+        "models/controlnet/IpAdapter",
+        "models/controlnet/DiffusersIpAdapters",
+        "models/controlnet/DiffusersIpAdaptersXL",
+    ];
+
+    public override async Task SetupModelFolders(
+        DirectoryPath installDirectory,
+        SharedFolderMethod sharedFolderMethod
+    )
+    {
+        await RemoveObsoleteSharedFolderLinks(installDirectory).ConfigureAwait(false);
+        await base.SetupModelFolders(installDirectory, sharedFolderMethod).ConfigureAwait(false);
+    }
+
+    public override async Task RemoveModelFolderLinks(
+        DirectoryPath installDirectory,
+        SharedFolderMethod sharedFolderMethod
+    )
+    {
+        await base.RemoveModelFolderLinks(installDirectory, sharedFolderMethod).ConfigureAwait(false);
+        await RemoveObsoleteSharedFolderLinks(installDirectory).ConfigureAwait(false);
+    }
+
+    private async Task RemoveObsoleteSharedFolderLinks(DirectoryPath installDirectory)
+    {
+        var currentPaths = SharedFolders!
+            .Values.SelectMany(paths => paths)
+            .Select(path => path.Replace('\\', '/'))
+            .ToHashSet(Compat.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+        foreach (var relativePath in ObsoleteSharedFolderPaths)
+        {
+            var normalized = relativePath.Replace('\\', '/');
+            if (currentPaths.Contains(normalized))
+            {
+                continue;
+            }
+
+            var link = installDirectory.JoinDir(relativePath);
+            if (!link.Exists || !link.IsSymbolicLink)
+            {
+                continue;
+            }
+
+            await link.DeleteAsync(false).ConfigureAwait(false);
+        }
+    }
 
     private const string StableDiffusionRepoOverride =
         "https://github.com/joypaul162/Stability-AI-stablediffusion.git";

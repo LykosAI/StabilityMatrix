@@ -199,8 +199,11 @@ public class ConnectedModelInfo : IEquatable<ConnectedModelInfo>
             }
         }
 
+        // Write then move, so a crash or full disk mid-write can't leave a truncated sidecar
         var json = JsonSerializer.Serialize(this);
-        await File.WriteAllTextAsync(path, json).ConfigureAwait(false);
+        var tempPath = path + ".tmp";
+        await File.WriteAllTextAsync(tempPath, json).ConfigureAwait(false);
+        File.Move(tempPath, path, overwrite: true);
     }
 
     [JsonIgnore]

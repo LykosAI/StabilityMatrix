@@ -83,10 +83,10 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v3
         with:
-          # Net 9 for app, Net 8 for PupNet 1.9
+          # Net 10 for app, Net 8 for PupNet 1.9
           dotnet-version: | 
             8.0.x
-            9.0.x
+            10.0.x
 
       - name: Install AppImage build dependencies
         run: |
@@ -164,10 +164,10 @@ jobs:
           echo "Using version ${{ github.event.inputs.version }}"
           echo "RELEASE_VERSION=${{ github.event.inputs.version }}" >> $env:GITHUB_ENV
 
-      - name: Set up .NET 9
+      - name: Set up .NET 10
         uses: actions/setup-dotnet@v3
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Install dependencies
         run: dotnet restore
@@ -260,10 +260,10 @@ jobs:
           echo "Using version ${{ github.event.inputs.version }}"
           echo "RELEASE_VERSION=${{ github.event.inputs.version }}" >> $GITHUB_ENV
 
-      - name: Set up .NET 9
+      - name: Set up .NET 10
         uses: actions/setup-dotnet@v3
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Install dependencies
         run: dotnet restore -p:PublishReadyToRun=true

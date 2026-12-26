@@ -31,6 +31,7 @@ using StabilityMatrix.Core.Models.Packages;
 using StabilityMatrix.Core.Processes;
 using StabilityMatrix.Core.Python;
 using StabilityMatrix.Core.Services;
+using YamlDotNet.Core;
 
 namespace StabilityMatrix.Avalonia.ViewModels.PackageManager;
 
@@ -279,7 +280,27 @@ public partial class PackageCardViewModel(
         if (Package == null)
             return;
 
-        var packagePair = await runningPackageService.StartPackage(Package, command);
+        PackagePair? packagePair;
+        try
+        {
+            packagePair = await runningPackageService.StartPackage(Package, command);
+        }
+        catch (Exception e)
+        {
+            // A malformed config file in the package is the user's to fix, not an app error
+            logger.Log(
+                e is YamlException ? LogLevel.Warning : LogLevel.Error,
+                e,
+                "Failed to launch {Package}",
+                Package.DisplayName
+            );
+            notificationService.ShowPersistent(
+                Resources.Label_PackageLaunchFailed,
+                e.Message,
+                NotificationType.Error
+            );
+            return;
+        }
 
         if (packagePair != null)
         {

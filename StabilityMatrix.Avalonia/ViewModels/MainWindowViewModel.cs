@@ -61,9 +61,10 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly INavigationService<MainWindowViewModel> navigationService;
     private readonly INavigationService<SettingsViewModel> settingsNavService;
     private readonly IDocumentationNavigationService documentationNavigationService;
-    private readonly IDistributedSubscriber<string, Uri> showWindowSubscriber;
+    private readonly Lazy<IDistributedSubscriber<string, Uri>> showWindowSubscriber;
     private readonly IUvCacheService uvCacheService;
     private readonly IUvCachePurgeRunner uvCachePurgeRunner;
+    private readonly RunningPackageService runningPackageService;
     public string Greeting => "Welcome to Avalonia!";
 
     [ObservableProperty]
@@ -82,6 +83,15 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(QuickHideKeyGesture))]
     public partial string QuickHideHotkeyGesture { get; set; } = "Ctrl+Shift+H";
+
+    [ObservableProperty]
+    public partial bool IsHolidayModeActive { get; set; }
+
+    /// <summary>
+    /// Whether to show falling snow. Off while a package runs, so it never competes with a generation for the GPU.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsSnowing { get; set; }
 
     /// <summary>
     /// Parsed quick-hide gesture for the window's KeyBinding; falls back to the default
@@ -144,9 +154,10 @@ public partial class MainWindowViewModel : ViewModelBase
         INavigationService<MainWindowViewModel> navigationService,
         INavigationService<SettingsViewModel> settingsNavService,
         IDocumentationNavigationService documentationNavigationService,
-        IDistributedSubscriber<string, Uri> showWindowSubscriber,
+        Lazy<IDistributedSubscriber<string, Uri>> showWindowSubscriber,
         IUvCacheService uvCacheService,
-        IUvCachePurgeRunner uvCachePurgeRunner
+        IUvCachePurgeRunner uvCachePurgeRunner,
+        RunningPackageService runningPackageService
     )
     {
         this.settingsManager = settingsManager;
@@ -166,11 +177,18 @@ public partial class MainWindowViewModel : ViewModelBase
         this.showWindowSubscriber = showWindowSubscriber;
         this.uvCacheService = uvCacheService;
         this.uvCachePurgeRunner = uvCachePurgeRunner;
+        this.runningPackageService = runningPackageService;
         ProgressManagerViewModel = dialogFactory.Get<ProgressManagerViewModel>();
         UpdateViewModel = dialogFactory.Get<UpdateViewModel>();
         NotificationBannerViewModel = new NotificationBannerViewModel(appNotificationService);
 
         EventManager.Instance.ShowChangelogRequested += OnShowChangelogRequested;
+    }
+
+    private void UpdateHolidayMode()
+    {
+        IsHolidayModeActive = settingsManager.Settings.IsHolidayModeActive;
+        IsSnowing = IsHolidayModeActive && runningPackageService.RunningPackages.Count == 0;
     }
 
     private void OnShowChangelogRequested(object? sender, EventArgs e)
@@ -308,9 +326,13 @@ public partial class MainWindowViewModel : ViewModelBase
             await modelDownloadLinkHandler.Value.StartListening();
 
             // Subscribe to show-window signals from other instances
-            await showWindowSubscriber.SubscribeAsync(Program.ShowWindowIpcKey, OnShowWindowSignalReceived);
+            await showWindowSubscriber.Value.SubscribeAsync(
+                Program.ShowWindowIpcKey,
+                OnShowWindowSignalReceived
+            );
         }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException)
+        catch (Exception ex)
+            when (ex is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException)
         {
             Logger.Warn(ex, "Another instance is already running, shutting down");
             App.Shutdown();
@@ -337,6 +359,14 @@ public partial class MainWindowViewModel : ViewModelBase
             settings => settings.QuickHideHotkeyGesture,
             true
         );
+
+        settingsManager.RegisterPropertyChangedHandler(
+            settings => settings.HolidayModeSetting,
+            _ => Dispatcher.UIThread.Post(UpdateHolidayMode)
+        );
+        runningPackageService.RunningPackages.CollectionChanged += (_, _) =>
+            Dispatcher.UIThread.Post(UpdateHolidayMode);
+        UpdateHolidayMode();
 
         // Initialize Discord Rich Presence (this needs LibraryDir so is set here)
         discordRichPresenceService.UpdateState();

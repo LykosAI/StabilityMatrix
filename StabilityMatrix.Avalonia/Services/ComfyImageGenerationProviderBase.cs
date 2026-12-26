@@ -1,4 +1,3 @@
-using AsyncAwaitBestPractices;
 using Avalonia.Threading;
 using Microsoft.Extensions.Logging;
 using Refit;
@@ -118,11 +117,8 @@ public abstract class ComfyImageGenerationProviderBase(
             // Reports "Queued" now, then deduplicated progress updates until disposed
             using var progressReporter = new ComfyProgressReporter(task, ProviderId, request.Progress);
 
-            // Interrupt the running ComfyUI prompt if the user cancels
-            await using var promptInterrupt = RegisterPromptInterrupt(task, cancellationToken);
-
             Logger.LogInformation("Waiting for generation to complete (Prompt ID: {PromptId})", task.Id);
-            await task.Task.WaitAsync(cancellationToken);
+            await ClientManager.Client.WaitForPromptAsync(task, cancellationToken);
 
             var outputImages = await ClientManager.Client.GetImagesForExecutedPromptAsync(
                 task.Id,
@@ -277,39 +273,6 @@ public abstract class ComfyImageGenerationProviderBase(
                 + "Install them from the ComfyUI package's Extensions section, then restart ComfyUI.",
         };
     }
-
-    /// <summary>
-    /// Registers a cancellation callback that interrupts the running ComfyUI prompt.
-    /// </summary>
-    private CancellationTokenRegistration RegisterPromptInterrupt(
-        ComfyTask task,
-        CancellationToken cancellationToken
-    ) =>
-        cancellationToken.Register(() =>
-        {
-            Logger.LogInformation("Cancellation requested, interrupting ComfyUI prompt {PromptId}", task.Id);
-            // CTS holds an internal timer that needs disposing; chain dispose onto the
-            // fire-and-forget interrupt so it cleans up once the request settles.
-            var interruptCts = new CancellationTokenSource(5000);
-            ClientManager
-                .Client.InterruptPromptAsync(interruptCts.Token)
-                .ContinueWith(
-                    t =>
-                    {
-                        if (t.IsFaulted)
-                        {
-                            Logger.LogWarning(
-                                t.Exception,
-                                "Failed to interrupt ComfyUI prompt {PromptId}",
-                                task.Id
-                            );
-                        }
-                        interruptCts.Dispose();
-                    },
-                    TaskScheduler.Default
-                )
-                .SafeFireAndForget();
-        });
 
     /// <summary>
     /// Downloads each output image from ComfyUI and converts it to a base64 GeneratedImage.

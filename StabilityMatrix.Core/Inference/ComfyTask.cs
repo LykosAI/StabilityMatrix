@@ -42,7 +42,12 @@ public class ComfyTask : TaskCompletionSource, IDisposable
     public void OnProgressUpdate(ComfyWebSocketProgressData update)
     {
         RunningNodesHistory.TryPeek(out var lastNode);
-        var args = new ComfyProgressUpdateEventArgs(update.Value, update.Max, Id, lastNode);
+        var args = new ComfyProgressUpdateEventArgs(
+            (int)Math.Round(update.Value),
+            (int)Math.Round(update.Max),
+            Id,
+            lastNode
+        );
         ProgressUpdate?.Invoke(this, args);
         LastProgressUpdate = args;
     }

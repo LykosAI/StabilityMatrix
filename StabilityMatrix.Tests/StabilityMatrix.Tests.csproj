@@ -10,7 +10,6 @@
   <ItemGroup>
     <PackageReference Include="DotNet.Bundle" />
     <PackageReference Include="DotNext" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
     <PackageReference Include="Microsoft.Extensions.Http.Polly" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="MSTest.TestAdapter" />

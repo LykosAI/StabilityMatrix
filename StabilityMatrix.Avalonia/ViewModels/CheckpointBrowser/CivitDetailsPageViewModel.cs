@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Reactive.Linq;
+using System.Text.Json;
 using AsyncAwaitBestPractices;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
@@ -47,7 +48,6 @@ namespace StabilityMatrix.Avalonia.ViewModels.CheckpointBrowser;
 public partial class CivitDetailsPageViewModel(
     ISettingsManager settingsManager,
     CivitCompatApiManager civitApi,
-    ICivitTRPCApi civitTrpcApi,
     ILogger<CivitDetailsPageViewModel> logger,
     INotificationService notificationService,
     INavigationService<MainWindowViewModel> navigationService,
@@ -116,6 +116,12 @@ public partial class CivitDetailsPageViewModel(
             .Select(kv => new FileNameFormatVar { Variable = $"{{{kv.Key}}}", Example = kv.Value.Invoke() });
 
     private SourceCache<CivitImage, string> imageCache = new(x => x.Url);
+
+    /// <summary>
+    /// Image <c>meta</c> by image URL from <c>/model-versions/{id}</c>, by version id. Looked up by URL rather than
+    /// written onto <see cref="CivitImage"/>, since navigating between models replaces the image objects.
+    /// </summary>
+    private readonly Dictionary<int, Task<Dictionary<string, JsonElement>>> imageMetaLoads = [];
 
     public IObservableCollection<ImageSource> ImageSources { get; set; } =
         new ObservableCollectionExtended<ImageSource>();
@@ -838,17 +844,7 @@ public partial class CivitDetailsPageViewModel(
         if (url is null)
             return;
 
-        try
-        {
-            var imageId = Path.GetFileNameWithoutExtension(url.Segments.Last());
-            var imageData = await civitTrpcApi.GetImageGenerationData($$$"""{"json":{"id":{{{imageId}}}}}""");
-            vm.CivitImageMetadata = imageData.Result.Data.Json;
-            vm.CivitImageMetadata.OtherMetadata = GetOtherMetadata(vm.CivitImageMetadata);
-        }
-        catch (Exception e)
-        {
-            logger.LogError(e, "Failed to load CivitImageMetadata for {Url}", url);
-        }
+        vm.CivitImageMetadata = await GetCivitImageMetadataAsync(image);
 
         using var onNext = Observable
             .FromEventPattern<DirectionalNavigationEventArgs>(
@@ -873,24 +869,8 @@ public partial class CivitDetailsPageViewModel(
                             await newImageSource.GetOrRefreshTemplateKeyAsync();
                             sender.ImageSource = newImageSource;
 
-                            try
-                            {
-                                sender.CivitImageMetadata = null;
-                                if (newImageSource.RemoteUrl is not { } newUrl)
-                                    return;
-                                var imageId = Path.GetFileNameWithoutExtension(newUrl.Segments.Last());
-                                var imageData = await civitTrpcApi.GetImageGenerationData(
-                                    $$$"""{"json":{"id":{{{imageId}}}}}"""
-                                );
-                                imageData.Result.Data.Json.OtherMetadata = GetOtherMetadata(
-                                    imageData.Result.Data.Json
-                                );
-                                sender.CivitImageMetadata = imageData.Result.Data.Json;
-                            }
-                            catch (Exception e)
-                            {
-                                logger.LogError(e, "Failed to load CivitImageMetadata for {Url}", url);
-                            }
+                            sender.CivitImageMetadata = null;
+                            sender.CivitImageMetadata = await GetCivitImageMetadataAsync(newImageSource);
 
                             currentIndex = newIndex;
                         }
@@ -1405,6 +1385,73 @@ public partial class CivitDetailsPageViewModel(
             normalizedDirectory + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase
         );
+    }
+
+    private async Task<CivitImageGenerationDataResponse?> GetCivitImageMetadataAsync(ImageSource imageSource)
+    {
+        if (imageSource.RemoteUrl is not { } url || SelectedVersion?.ModelVersion is not { } version)
+            return null;
+
+        if (version.Images?.FirstOrDefault(x => x.Url == url.OriginalString) is not { } image)
+            return null;
+
+        var meta = image.Meta;
+        if (meta is null && image.HasMeta is not false)
+        {
+            try
+            {
+                var metaByUrl = await GetVersionImageMetaAsync(version.Id);
+                if (metaByUrl.TryGetValue(image.Url, out var loaded))
+                    meta = loaded;
+            }
+            catch (Exception e)
+            {
+                logger.LogError(e, "Failed to load image metadata for model version {VersionId}", version.Id);
+            }
+        }
+
+        if (meta is not { ValueKind: JsonValueKind.Object } metaObject)
+            return null;
+
+        try
+        {
+            var data = new CivitImageGenerationDataResponse
+            {
+                Metadata = metaObject.Deserialize<CivitImageMetadata>(),
+            };
+            data.OtherMetadata = GetOtherMetadata(data);
+            return data;
+        }
+        catch (JsonException e)
+        {
+            logger.LogWarning(e, "Failed to parse image metadata for {Url}", url);
+            return null;
+        }
+    }
+
+    private Task<Dictionary<string, JsonElement>> GetVersionImageMetaAsync(int versionId)
+    {
+        if (!imageMetaLoads.TryGetValue(versionId, out var load) || load.IsFaulted)
+        {
+            load = LoadVersionImageMetaAsync(versionId);
+            imageMetaLoads[versionId] = load;
+        }
+
+        return load;
+    }
+
+    private async Task<Dictionary<string, JsonElement>> LoadVersionImageMetaAsync(int versionId)
+    {
+        var fullVersion = await civitApi.GetModelVersionById(versionId);
+
+        var metaByUrl = new Dictionary<string, JsonElement>();
+        foreach (var image in fullVersion.Images ?? [])
+        {
+            if (image.Meta is { } meta)
+                metaByUrl[image.Url] = meta;
+        }
+
+        return metaByUrl;
     }
 
     private IReadOnlyDictionary<string, string> GetOtherMetadata(CivitImageGenerationDataResponse value)

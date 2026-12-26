@@ -17,7 +17,10 @@ public class ReforgeRocmProfile : RocmPackageProfile
 
     public static ReforgeRocmProfile Default { get; } = new ReforgeRocmProfile();
 
-    public static RocmPackageProfile CreateProfile(IEnumerable<string> requirementsFilePaths)
+    internal static RocmPackageProfile CreateProfile(
+        IEnumerable<string> requirementsFilePaths,
+        ForgeDependencies dependencies
+    )
     {
         return new RocmPackageProfile
         {
@@ -25,9 +28,14 @@ public class ReforgeRocmProfile : RocmPackageProfile
             {
                 PrePipInstallArgs = ["joblib"],
                 RequirementsFilePaths = [.. requirementsFilePaths],
-                ExtraPipArgs =
+                ExtraPipArgs = [dependencies.Clip],
+                PostInstallPipArgs = [dependencies.Setuptools],
+                PostTorchInstallPipArgs =
                 [
-                    "https://github.com/openai/CLIP/archive/d50d76daa670286dd6cacf3bcd80b5e4823fc8e1.zip",
+                    "--index-url",
+                    "https://pypi.org/simple",
+                    "--force-reinstall",
+                    dependencies.Setuptools,
                 ],
                 UpgradePackages = true,
             },

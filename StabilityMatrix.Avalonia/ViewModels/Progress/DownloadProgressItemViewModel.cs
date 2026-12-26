@@ -115,14 +115,7 @@ public class DownloadProgressItemViewModel : PausableProgressItemViewModelBase
     }
 
     /// <inheritdoc />
-    /// Resets the internal retry counter so the user gets a fresh 3-attempt budget,
-    /// then re-registers the download in the service dictionary (it was removed on
-    /// failure) and resumes it through the normal concurrency queue.
-    public override Task Retry()
-    {
-        download.ResetAttempts();
-        return downloadService.TryRestartDownload(download);
-    }
+    public override Task Retry() => downloadService.TryRestartDownload(download);
 
     /// <inheritdoc />
     /// Runs full cleanup (temp file + sidecar files) for a failed download the user

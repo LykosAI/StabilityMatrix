@@ -176,7 +176,10 @@ public partial class MainSettingsViewModel : PageViewModelBase
     private string? debugGpuInfo;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHolidayModeActive))]
     private HolidayMode holidayModeSetting;
+
+    public bool IsHolidayModeActive => HolidayModeSetting.IsActiveOn(DateTimeOffset.Now);
 
     [ObservableProperty]
     private bool infinitelyScrollWorkflowBrowser;

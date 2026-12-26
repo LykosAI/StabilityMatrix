@@ -647,7 +647,7 @@ public class UvVenvRunner : IPyVenvRunner
     }
 
     [MemberNotNull(nameof(Process))]
-    private void RunUvDetached(
+    internal void RunUvDetached(
         ProcessArgs args,
         Action<ProcessOutput>? outputDataReceived,
         Action<int>? onExit = null

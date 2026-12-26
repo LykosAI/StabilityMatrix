@@ -11,16 +11,6 @@ namespace StabilityMatrix.Tests.Core;
 public class RocmProfileTests
 {
     [TestMethod]
-    public void Reforge_ProfileLeavesUpstreamManagedPinsAlone()
-    {
-        var profile = ReforgeRocmProfile.CreateProfile(["requirements_versions.txt"]);
-
-        Assert.AreEqual(0, profile.InstallConfig.PostInstallPipArgs.Count());
-        Assert.AreEqual(0, profile.InstallConfig.PostTorchInstallPipArgs.Count());
-        Assert.IsTrue(profile.InstallConfig.UpgradePackages);
-    }
-
-    [TestMethod]
     public void Reforge_LaunchEnvironmentKeepsRebuildsOnTheRocmFeed()
     {
         var environment = ReforgeRocmProfile.Default.ExtraEnvironmentFactory!(

@@ -56,9 +56,14 @@ public class OneTrainer(
 
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
 
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        OneTrainerRocmProfile.Default;
+
     public override TorchIndex GetRecommendedTorchVersion()
     {
-        if (Compat.IsWindows && rocmPackageHelper.GetCompatibility().IsCompatible)
+        if (Compat.IsWindows && !PreferNvidiaGpu() && rocmPackageHelper.GetCompatibility().IsCompatible)
         {
             return TorchIndex.Rocm;
         }
@@ -84,23 +89,38 @@ public class OneTrainer(
 
         var torchVersion = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
 
-        // Windows ROCm path
-        var isWindowsRocm =
-            Compat.IsWindows
-            && torchVersion == TorchIndex.Rocm
-            && rocmPackageHelper.GetCompatibility().IsCompatible;
+        // ROCm installs stay with the helper, which installs the per-architecture torch trio.
+        var isRocmInstall =
+            torchVersion == TorchIndex.Rocm && rocmPackageHelper.GetCompatibility().IsCompatible;
+        PipInstallConfig? rocmConfig = null;
 
-        if (isWindowsRocm)
+        if (isRocmInstall)
         {
-            var config = rocmPackageHelper.BuildWindowsNativeInstallConfig(
-                OneTrainerWindowsRocmProfile.Default
-            );
+            await TryInstallRocmTorchAsync(
+                    venvRunner,
+                    options,
+                    installedPackage,
+                    progress,
+                    onConsoleOutput,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
 
+            rocmConfig = await BuildRocmInstallConfigAsync(
+                    venvRunner,
+                    options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            progress?.Report(new ProgressReport(-1f, "Installing requirements", isIndeterminate: true));
+
+            // This file supplies the shared dependencies without any device packages.
             await StandardPipInstallProcessAsync(
                     venvRunner,
                     options,
                     installedPackage,
-                    config with
+                    rocmConfig with
                     {
                         RequirementsFilePaths = ["requirements-default.txt"],
                     },
@@ -109,27 +129,9 @@ public class OneTrainer(
                     cancellationToken
                 )
                 .ConfigureAwait(false);
-
-            progress?.Report(
-                new ProgressReport(-1f, "Installing Windows ROCm torch...", isIndeterminate: true)
-            );
-
-            await rocmPackageHelper
-                .InstallWindowsNativeTorchAsync(
-                    venvRunner,
-                    installedPackage,
-                    OneTrainerWindowsRocmProfile.CreateInstallProfile(
-                        options.PythonOptions.PythonVersion ?? RecommendedPythonVersion
-                    ),
-                    progress,
-                    onConsoleOutput,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
         }
         else
         {
-            // Original path (CUDA / Linux ROCm)
             progress?.Report(new ProgressReport(-1f, "Installing requirements", isIndeterminate: true));
 
             var requirementsFileName = torchVersion switch
@@ -144,7 +146,10 @@ public class OneTrainer(
 
         // Shared requirements-global.txt (both paths)
         var requirementsGlobal = new FilePath(installLocation, "requirements-global.txt");
-        var pipArgs = new PipInstallArgs().WithParsedFromRequirementsTxt(
+        var pipArgs = rocmConfig is null
+            ? new PipInstallArgs()
+            : new PipInstallArgs([.. rocmConfig.ExtraPipArgs]);
+        pipArgs = pipArgs.WithParsedFromRequirementsTxt(
             (await requirementsGlobal.ReadAllTextAsync(cancellationToken).ConfigureAwait(false)).Replace(
                 "-e ",
                 ""
@@ -173,10 +178,14 @@ public class OneTrainer(
 
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
 
-        if (rocmPackageHelper.ShouldApplyWindowsLaunchEnvironment(selectedTorchIndex))
+        if (rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
         {
             VenvRunner.UpdateEnvironmentVariables(env =>
-                env.SetItems(rocmPackageHelper.BuildLaunchEnvironment(OneTrainerWindowsRocmProfile.Default))
+                env.SetItems(
+                    rocmPackageHelper.BuildLaunchEnvironment(
+                        RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+                    )
+                )
             );
         }
 
@@ -196,12 +205,12 @@ public class OneTrainer(
     {
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
 
-        if (!rocmPackageHelper.ShouldApplyWindowsLaunchEnvironment(selectedTorchIndex))
+        if (!rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
         {
             return [];
         }
 
-        return [.. rocmPackageHelper.GetWindowsLaunchNoticeLines(selectedTorchIndex)];
+        return [.. rocmPackageHelper.GetLaunchNoticeLines(selectedTorchIndex)];
     }
 
     public override List<LaunchOptionDefinition> LaunchOptions => [LaunchOptionDefinition.Extras];

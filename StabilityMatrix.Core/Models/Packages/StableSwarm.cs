@@ -190,6 +190,7 @@ public class StableSwarm(
         new() { [SharedOutputType.Text2Img] = [OutputFolderName] };
     public override string MainBranch => "master";
     public override bool ShouldIgnoreReleases => true;
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
     public override IEnumerable<TorchIndex> AvailableTorchIndices =>
         [TorchIndex.Cpu, TorchIndex.Cuda, TorchIndex.DirectMl, TorchIndex.Rocm, TorchIndex.Mps];
     public override PackageDifficulty InstallerSortOrder => PackageDifficulty.Simple;
@@ -422,7 +423,7 @@ public class StableSwarm(
         aspEnvVars["PATH"] = Compat.GetEnvPathWithExtensions([.. pathDirs]);
 
         aspEnvVars.Update(settingsManager.Settings.EnvironmentVariables);
-        aspEnvVars.Update(BuildLinkedComfyLaunchEnvironment()); // Windows ROCm ComfyUI env var pass-through
+        aspEnvVars.Update(BuildLinkedComfyLaunchEnvironment()); // ROCm ComfyUI env var pass-through
 
         void HandleConsoleOutput(ProcessOutput s)
         {
@@ -585,7 +586,7 @@ public class StableSwarm(
     private IReadOnlyDictionary<string, string> BuildLinkedComfyLaunchEnvironment()
     {
         var comfyPackage = settingsManager.Settings.InstalledPackages.FirstOrDefault(x =>
-            x.PackageName is nameof(ComfyUI) or "ComfyUI-Zluda"
+            x.PackageName == nameof(ComfyUI)
         );
 
         if (comfyPackage is null || !ShouldInjectLinkedComfyRocmEnvironment(comfyPackage))
@@ -593,15 +594,15 @@ public class StableSwarm(
             return new Dictionary<string, string>();
         }
 
-        return rocmPackageHelper.BuildLaunchEnvironment(ComfyWindowsRocmProfile.Default);
+        return rocmPackageHelper.BuildLaunchEnvironment(ComfyRocmProfile.Default);
     }
 
     /// <summary>
-    /// Returns true only when the linked backend is standard ComfyUI on a supported Windows ROCm path.
+    /// Returns true only when the linked backend is standard ComfyUI installed on a supported ROCm path.
     /// </summary>
     private bool ShouldInjectLinkedComfyRocmEnvironment(InstalledPackage comfyPackage)
     {
-        if (!Compat.IsWindows || comfyPackage.PackageName != nameof(ComfyUI))
+        if (comfyPackage.PackageName != nameof(ComfyUI))
         {
             return false;
         }
@@ -612,8 +613,7 @@ public class StableSwarm(
             return false;
         }
 
-        var selectedTorchIndex = comfyPackage.PreferredTorchIndex ?? TorchIndex.Rocm;
-        return selectedTorchIndex == TorchIndex.Rocm;
+        return comfyPackage.PreferredTorchIndex == TorchIndex.Rocm;
     }
 
     private Task SetupModelFoldersConfig(DirectoryPath installDirectory)

@@ -32,25 +32,6 @@ public class ForgeNeo(
         pipWheelService
     )
 {
-    internal const string LinuxRocmIndexUrl = "https://download.pytorch.org/whl/rocm7.14";
-
-    // Linux uses the upstream PyTorch ROCm index rather than AMD repo wheels. Kept inline because it
-    // collapses into the helper once its OS-agnostic path lands.
-    private static readonly RocmPackageProfile LinuxRocmProfile = new()
-    {
-        ExtraEnvironmentFactory = _ => new Dictionary<string, string>
-        {
-            ["TORCH_INDEX_URL"] = LinuxRocmIndexUrl,
-            ["TORCH_COMMAND"] = $"pip install --index-url {LinuxRocmIndexUrl} torch torchvision",
-        },
-    };
-
-    /// <summary>
-    /// Windows installs use AMD repo wheels; Linux uses the upstream PyTorch ROCm index.
-    /// </summary>
-    private RocmPackageProfile ActiveRocmProfile =>
-        Compat.IsWindows ? ForgeNeoWindowsRocmProfile.Default : LinuxRocmProfile;
-
     public override string Name => "forge-neo";
     public override string DisplayName { get; set; } = "Stable Diffusion WebUI Forge - Neo";
     public override string MainBranch => "neo";
@@ -70,10 +51,14 @@ public class ForgeNeo(
         return rocmPackageHelper.GetCompatibility().IsCompatible;
     }
 
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        ForgeNeoRocmProfile.Default;
+
     public override TorchIndex GetRecommendedTorchVersion()
     {
-        var preferNvidia = SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
-        if (preferNvidia)
+        if (PreferNvidiaGpu())
         {
             return TorchIndex.Cuda;
         }
@@ -103,7 +88,7 @@ public class ForgeNeo(
                 }
             );
 
-            ForgeNeoWindowsRocmProfile.Default.ApplyWindowsRocmLaunchDefaults(options, rocmPackageHelper);
+            GetRocmProfile(RecommendedPythonVersion)?.ApplyRocmLaunchDefaults(options, rocmPackageHelper);
 
             return options;
         }
@@ -132,7 +117,7 @@ public class ForgeNeo(
             );
         }
 
-        var profile = ActiveRocmProfile;
+        var profile = RequireRocmProfile(options.PythonOptions.PythonVersion ?? RecommendedPythonVersion);
 
         progress?.Report(new ProgressReport(-1f, "Preparing ROCm environment...", isIndeterminate: true));
 
@@ -142,57 +127,18 @@ public class ForgeNeo(
             env.SetItems(rocmPackageHelper.BuildLaunchEnvironment(profile))
         );
 
-        if (Compat.IsWindows)
-        {
-            // Install the AMD multi-arch torch build before launch.py runs, so its is_installed("torch")
-            // gate skips the default NVIDIA CUDA torch install.
-            await rocmPackageHelper
-                .InstallWindowsNativeTorchAsync(
-                    venvRunner,
-                    installedPackage,
-                    profile,
-                    progress,
-                    onConsoleOutput,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-            return;
-        }
-
-        // Linux: install from the upstream PyTorch ROCm index. An exclusive --index-url (rather than
-        // --extra-index-url) keeps pip from quietly resolving the CPU build from PyPI.
-        var torchArgs = new PipInstallArgs()
-            .AddKeyedArgs("--index-url", ["--index-url", LinuxRocmIndexUrl])
-            .AddArg("torch")
-            .AddArg("torchvision");
-
-        await venvRunner.PipInstall(torchArgs, onConsoleOutput).ConfigureAwait(false);
-
-        await VerifyLinuxRocmTorchInstallAsync(venvRunner, cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task VerifyLinuxRocmTorchInstallAsync(
-        IPyVenvRunner venvRunner,
-        CancellationToken cancellationToken
-    )
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var torchInfo = await venvRunner.PipShow("torch").ConfigureAwait(false);
-        if (torchInfo is null)
-        {
-            throw new InvalidOperationException("torch was not installed after Linux ROCm setup.");
-        }
-
-        if (
-            string.IsNullOrWhiteSpace(torchInfo.Version)
-            || !torchInfo.Version.Contains("rocm", StringComparison.OrdinalIgnoreCase)
-        )
-        {
-            throw new InvalidOperationException(
-                $"Installed torch is not a ROCm build (detected version: {torchInfo.Version})."
-            );
-        }
+        // The helper owns the torch install on both platforms: it resolves AMD's index for the target,
+        // installs the trio and verifies the build before launch.py runs, so launch.py's
+        // is_installed("torch") gate skips its own NVIDIA CUDA install.
+        await TryInstallRocmTorchAsync(
+                venvRunner,
+                options,
+                installedPackage,
+                progress,
+                onConsoleOutput,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     protected override ImmutableDictionary<string, string> GetEnvVars(
@@ -208,14 +154,18 @@ public class ForgeNeo(
             return env;
         }
 
-        return env.SetItems(rocmPackageHelper.BuildLaunchEnvironment(ActiveRocmProfile));
+        return env.SetItems(
+            rocmPackageHelper.BuildLaunchEnvironment(
+                RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+            )
+        );
     }
 
     protected override IReadOnlyList<string> GetLaunchNoticeLines(InstalledPackage installedPackage)
     {
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
-        // The helper returns an empty list on non-Windows platforms.
-        return rocmPackageHelper.GetWindowsLaunchNoticeLines(selectedTorchIndex);
+        // Launch notices only apply where the helper manages a native ROCm install.
+        return rocmPackageHelper.GetLaunchNoticeLines(selectedTorchIndex);
     }
 
     public override string Blurb =>

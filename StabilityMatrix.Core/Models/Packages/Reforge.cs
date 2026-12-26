@@ -2,7 +2,6 @@
 using Injectio.Attributes;
 using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.Cache;
-using StabilityMatrix.Core.Helper.HardwareInfo;
 using StabilityMatrix.Core.Models.Progress;
 using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
@@ -45,6 +44,8 @@ public class Reforge(
     public override PackageType PackageType => PackageType.SdInference;
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
 
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
     private const string StableDiffusionRepoOverride =
         "https://github.com/joypaul162/Stability-AI-stablediffusion.git";
 
@@ -55,13 +56,8 @@ public class Reforge(
             var baseLaunchOptions = new List<LaunchOptionDefinition>(base.LaunchOptions);
             var extrasIndex = baseLaunchOptions.FindIndex(x => x.Name == LaunchOptionDefinition.Extras.Name);
 
-            // Adjust inherited launch defaults for the Windows ROCm path before inserting reForge-specific options.
-            // Makes the reForge-specific attention options visible in the UI and leaves them unset by default
-            // for non-Windows-ROCm installs so reForge can keep using its normal internal attention selection.
-            ReforgeWindowsRocmProfile.Default.ApplyWindowsRocmLaunchDefaults(
-                baseLaunchOptions,
-                rocmPackageHelper
-            );
+            // Clear CUDA-only defaults before the reForge options; attention stays unset unless the helper handles ROCm.
+            ReforgeRocmProfile.Default.ApplyRocmLaunchDefaults(baseLaunchOptions, rocmPackageHelper);
 
             baseLaunchOptions.Insert(
                 extrasIndex >= 0 ? extrasIndex : baseLaunchOptions.Count,
@@ -69,7 +65,7 @@ public class Reforge(
                 {
                     Name = "Cross Attention Method",
                     Type = LaunchOptionType.Bool,
-                    InitialValue = ReforgeWindowsRocmProfile.Default.GetPreferredCrossAttentionArgument(
+                    InitialValue = ReforgeRocmProfile.Default.GetPreferredCrossAttentionArgument(
                         rocmPackageHelper
                     ),
                     Options = ["--attention-split", "--attention-quad", "--attention-pytorch"],
@@ -80,14 +76,15 @@ public class Reforge(
         }
     }
 
-    // Prefer ROCm on Linux AMD systems and use the helper-managed Windows ROCm install/launch flow when supported.
+    // Prefer ROCm on supported AMD systems unless an NVIDIA GPU is preferred.
     public override TorchIndex GetRecommendedTorchVersion()
     {
-        var preferRocm =
-            (Compat.IsLinux && (SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.PreferRocm()))
-            || rocmPackageHelper.GetCompatibility().IsCompatible;
+        if (PreferNvidiaGpu())
+        {
+            return TorchIndex.Cuda;
+        }
 
-        if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && preferRocm)
+        if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && HasRocmSupport(rocmPackageHelper))
         {
             return TorchIndex.Rocm;
         }
@@ -106,7 +103,7 @@ public class Reforge(
     {
         var torchIndex = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
 
-        if (!rocmPackageHelper.ShouldApplyWindowsLaunchEnvironment(torchIndex))
+        if (!rocmPackageHelper.ShouldApplyLaunchEnvironment(torchIndex))
         {
             await base.InstallPackage(
                     installLocation,
@@ -128,11 +125,22 @@ public class Reforge(
             )
             .ConfigureAwait(false);
 
-        var profile = ReforgeWindowsRocmProfile.CreateProfile(
-            GetRequirementsPaths(installLocation),
-            dependencies
-        );
-        var config = rocmPackageHelper.BuildWindowsNativeInstallConfig(profile);
+        var profile = ReforgeRocmProfile.CreateProfile(GetRequirementsPaths(installLocation), dependencies);
+        // Torch installs first so the requirements below cannot resolve a CUDA build from PyPI.
+        await rocmPackageHelper
+            .InstallRocmTorchAsync(
+                venvRunner,
+                installedPackage,
+                profile,
+                progress,
+                onConsoleOutput,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        var config = await rocmPackageHelper
+            .BuildRocmInstallConfigAsync(venvRunner, profile, cancellationToken)
+            .ConfigureAwait(false);
 
         await StandardPipInstallProcessAsync(
                 venvRunner,
@@ -141,17 +149,6 @@ public class Reforge(
                 config,
                 onConsoleOutput,
                 progress,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-
-        await rocmPackageHelper
-            .InstallWindowsNativeTorchAsync(
-                venvRunner,
-                installedPackage,
-                profile,
-                progress,
-                onConsoleOutput,
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -166,10 +163,6 @@ public class Reforge(
 
     protected override string TorchVersionSpec => "==2.9.0";
 
-    // The rocm7.2 index has no torch 2.9.x, so with the ==2.9.0 pin pip would fall back to the
-    // CUDA wheel from PyPI on Linux AMD installs (#1669). rocm6.4 hosts 2.9.0+rocm6.4.
-    protected override string RocmIndexName => "rocm6.4";
-
     protected override ImmutableDictionary<string, string> GetEnvVars(
         ImmutableDictionary<string, string> env,
         InstalledPackage installedPackage
@@ -180,17 +173,17 @@ public class Reforge(
         env = base.GetEnvVars(env, installedPackage);
         env = env.SetItem("STABLE_DIFFUSION_REPO", StableDiffusionRepoOverride);
 
-        if (!rocmPackageHelper.ShouldApplyWindowsLaunchEnvironment(selectedTorchIndex))
+        if (!rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
         {
             return env;
         }
 
-        return env.SetItems(rocmPackageHelper.BuildLaunchEnvironment(ReforgeWindowsRocmProfile.Default));
+        return env.SetItems(rocmPackageHelper.BuildLaunchEnvironment(ReforgeRocmProfile.Default));
     }
 
     protected override IReadOnlyList<string> GetLaunchNoticeLines(InstalledPackage installedPackage)
     {
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
-        return rocmPackageHelper.GetWindowsLaunchNoticeLines(selectedTorchIndex);
+        return rocmPackageHelper.GetLaunchNoticeLines(selectedTorchIndex);
     }
 }

@@ -37,13 +37,16 @@ public sealed class ReforgeInstallTests
     [DataTestMethod]
     [DataRow("4.40.0")]
     [DataRow("6.33.0")]
-    public void FreshInstallKeepsSetuptoolsConstraintAcrossWindowsTorchInstall(string gradio)
+    public void FreshInstallKeepsSetuptoolsConstraintAcrossRocmTorchInstall(string gradio)
     {
         var dependencies = Prepare(gradio);
-        var config = ReforgeWindowsRocmProfile.CreateProfile([], dependencies).InstallConfig;
+        var config = ReforgeRocmProfile.CreateProfile([], dependencies).InstallConfig;
         Assert.AreNotEqual(ForgeDependencies.Legacy.Clip, dependencies.Clip);
         Assert.IsTrue(config.PostInstallPipArgs.Contains("setuptools>=77.0.3,<81"));
         Assert.IsTrue(config.PostTorchInstallPipArgs.Contains("setuptools>=77.0.3,<81"));
+        Assert.IsFalse(
+            config.PostInstallPipArgs.Any(arg => arg.StartsWith("accelerate", StringComparison.Ordinal))
+        );
         Assert.IsFalse(Directory.Exists(Path.Combine(root.FullName, "venv-gradio3")));
     }
 

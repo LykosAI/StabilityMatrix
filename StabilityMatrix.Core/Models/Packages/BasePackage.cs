@@ -139,6 +139,13 @@ public abstract class BasePackage(ISettingsManager settingsManager)
     public abstract Task SetupOutputFolderLinks(DirectoryPath installDirectory);
     public abstract Task RemoveOutputFolderLinks(DirectoryPath installDirectory);
 
+    protected virtual bool CanRecommendRocm() => true;
+
+    protected bool PreferNvidiaGpu()
+    {
+        return SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
+    }
+
     public virtual TorchIndex GetRecommendedTorchVersion()
     {
         // if there's only one AvailableTorchVersion, return that
@@ -147,8 +154,7 @@ public abstract class BasePackage(ISettingsManager settingsManager)
             return AvailableTorchIndices.First();
         }
 
-        var preferNvidia = SettingsManager.Settings.PreferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
-        if (AvailableTorchIndices.Contains(TorchIndex.Cuda) && preferNvidia)
+        if (AvailableTorchIndices.Contains(TorchIndex.Cuda) && PreferNvidiaGpu())
         {
             return TorchIndex.Cuda;
         }
@@ -166,7 +172,9 @@ public abstract class BasePackage(ISettingsManager settingsManager)
         }
 
         var preferRocm =
-            Compat.IsLinux && (SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.PreferRocm());
+            Compat.IsLinux
+            && CanRecommendRocm()
+            && (SettingsManager.Settings.PreferredGpu?.IsAmd ?? HardwareHelper.PreferRocm());
         if (AvailableTorchIndices.Contains(TorchIndex.Rocm) && preferRocm)
         {
             return TorchIndex.Rocm;

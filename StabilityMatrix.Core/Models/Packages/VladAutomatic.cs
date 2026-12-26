@@ -63,6 +63,27 @@ public class VladAutomatic(
             TorchIndex.Zluda,
         };
 
+    public override TorchIndex GetRecommendedTorchVersion()
+    {
+        // SD.Next installs its own ROCm SDK and torch when it runs its installer, from the backend
+        // it was launched with. AMD defaults to ROCm; ZLUDA remains a manual choice.
+        if (PrefersAmdGpu())
+        {
+            return TorchIndex.Rocm;
+        }
+
+        return base.GetRecommendedTorchVersion();
+    }
+
+    private bool PrefersAmdGpu()
+    {
+        var preferredGpu = SettingsManager.Settings.PreferredGpu;
+        var preferAmd = preferredGpu?.IsAmd ?? HardwareHelper.HasAmdGpu();
+        var preferNvidia = preferredGpu?.IsNvidia ?? HardwareHelper.HasNvidiaGpu();
+
+        return preferAmd && !preferNvidia;
+    }
+
     // https://github.com/vladmandic/automatic/blob/master/modules/shared.py#L324
     public override SharedFolderLayout SharedFolderLayout =>
         new()
@@ -262,14 +283,14 @@ public class VladAutomatic(
             {
                 Name = "Force use of AMD ROCm backend",
                 Type = LaunchOptionType.Bool,
-                InitialValue = HardwareHelper.PreferRocm(),
+                InitialValue = PrefersAmdGpu(),
                 Options = ["--use-rocm"],
             },
             new()
             {
                 Name = "Force use of ZLUDA backend",
                 Type = LaunchOptionType.Bool,
-                InitialValue = HardwareHelper.PreferDirectMLOrZluda(),
+                InitialValue = false,
                 Options = ["--use-zluda"],
             },
             new()

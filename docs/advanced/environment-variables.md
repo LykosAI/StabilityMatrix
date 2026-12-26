@@ -80,7 +80,7 @@ For a broader reference beyond the most commonly useful variables here, see the 
 
 ### TunableOp Variables
 
-PyTorch TunableOp is a more advanced tuning system for selecting the fastest implementation for certain GPU operations. In practice, it is especially relevant on ROCm and hipBLASLt-style paths, and Stability Matrix already enables `PYTORCH_TUNABLEOP_ENABLED=1` automatically for some Windows ROCm-based ComfyUI setups.
+PyTorch TunableOp is a more advanced tuning system for selecting the fastest implementation for certain GPU operations. In practice, it is especially relevant on ROCm and hipBLASLt-style paths.
 
 Most users do not need these variables unless they are experimenting with ROCm tuning, offline tuning workflows, or advanced low-level performance debugging. Tuning on Nvidia GPUs may only provide negligible results.
 
@@ -133,29 +133,31 @@ Most users should leave these alone unless they are troubleshooting a specific R
 | `AMD_LOG_LEVEL_FILE` | `Linux/macOS: /tmp/hip-runtime.log`<br>`Windows: C:\temp\hip-runtime.log` | Sends HIP runtime logging to a file instead of stderr. Useful when a package launches from Stability Matrix and you want a persistent ROCm log to inspect after the process exits. |
 | `HIP_LAUNCH_BLOCKING` | `1` | Forces HIP kernel launches to run synchronously. This is the ROCm-side equivalent of serialized GPU execution and is useful when crashes or invalid-memory-access errors need to be reported closer to the operation that triggered them. |
 | `HSA_ENABLE_SDMA` | `0` or `1` | Controls whether ROCr uses DMA engines for memory copies. Disabling it can sometimes help isolate copy-path issues or instability, while leaving it enabled is the normal higher-performance setting. |
-| `MIOPEN_FIND_MODE` | `FAST` or `2` | Controls how MIOpen chooses and benchmarks convolution solvers. `FAST` mode is a practical speed-oriented choice that reduces find overhead, and Stability Matrix already applies `MIOPEN_FIND_MODE=2` automatically for some Windows ROCm-based ComfyUI setups. |
+| `MIOPEN_FIND_MODE` | `FAST` or `2` | Controls how MIOpen chooses and benchmarks convolution solvers. `FAST` mode is a practical speed-oriented choice that reduces find overhead, and Stability Matrix applies `MIOPEN_FIND_MODE=2` automatically for ROCm package launches. |
 | `MIOPEN_FIND_ENFORCE` | `SEARCH_DB_UPDATE` | Forces more aggressive auto-tuning and performance-database updates. This is mainly useful when benchmarking, testing new kernels, or trying to recover from poor cached solver choices. |
 | `MIOPEN_COMPILE_PARALLEL_LEVEL` | `4` | Controls how many threads MIOpen uses while compiling kernels during find operations. Raising it can reduce first-run kernel compilation time on CPUs with enough cores. |
 | `MIOPEN_ENABLE_LOGGING` | `1` | Enables basic MIOpen logging. Useful when you need to confirm whether MIOpen is being used at all and what layer-by-layer operations it is handling. |
 | `MIOPEN_LOG_LEVEL` | `5` | Sets MIOpen log verbosity. Higher values provide more detailed internal logging and are useful when debugging solver selection, kernel compilation, or runtime failures. |
 | `MIOPEN_CHECK_NUMERICS` | `0x02` or `0x04` | Checks tensors for NaNs, infinities, and related numerical problems. This is useful when a ROCm workflow produces corrupted outputs or starts failing only on certain models or resolutions. |
 | `MIOPEN_GEMM_ENFORCE_BACKEND` | `5` | Overrides MIOpen's GEMM backend selection. This is an advanced tuning variable that can be useful when comparing rocBLAS and hipBLASLt behavior or isolating backend-specific regressions. |
-| `COMFYUI_ENABLE_MIOPEN` | `1` | Tells ComfyUI to keep the MIOpen-backed path enabled on ROCm builds where it may otherwise be disabled by default. Without this enabled, ComfyUI disables the `cudnn` backend path in its backend calls for RDNA3, RDNA3.5, and RDNA4 AMD GPUs, which in turn disables the MIOpen-backed functions that rely on that path. This variable is needed for MIOpen to function properly in those setups. |
-| `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL` | `1` | Enables the experimental ROCm AOTriton path in compatible PyTorch builds. In Stability Matrix's Windows ROCm ComfyUI integration, this is used for TheRock technical-preview PyTorch builds to enable AOTriton-provided built-in Flash Attention and PyTorch SDPA memory-efficient attention paths. |
+| `COMFYUI_ENABLE_MIOPEN` | `1` | Tells ComfyUI to keep the MIOpen-backed path enabled on ROCm builds where it may otherwise be disabled by default. Without it, ComfyUI disables the `cudnn` backend on RDNA3 and newer GPUs and CDNA devices, which in turn disables the MIOpen-backed functions that rely on that path. This variable is needed for MIOpen to function properly in those setups. |
+| `ENABLE_MIOPEN` | `1` | Forge Neo's equivalent of the variable above, under the name that fork uses. Neo shares ComfyUI's backend and memory management, so the behaviour matches: without it the MIOpen-backed path stays disabled on RDNA3 and newer GPUs and CDNA devices. |
+| `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL` | `1` | Enables the experimental ROCm AOTriton path in compatible PyTorch builds. Stability Matrix applies it automatically on supported modern ROCm architectures. |
 
-For Windows ROCm-based WebUI package launches, Stability Matrix already applies several of these optimizations automatically at package launch as a general all-round baseline. Variables automatically utilized at package launch include:
+For ROCm-based package launches on Windows and Linux, Stability Matrix already applies several of these optimizations automatically at package launch as a general all-round baseline. Variables automatically utilized at package launch include:
 
 | Variable | Value | Notes |
 |---|---|---|
 | `MIOPEN_FIND_MODE` | `2` | |
 | `MIOPEN_SEARCH_CUTOFF` | `1` | |
 | `MIOPEN_FIND_ENFORCE` | `1` | |
-| `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL` | `1` | Enables the experimental ROCm AOTriton path. Applied only on RDNA3 / RDNA3.5 / RDNA4 GPUs, and additionally excluded on gfx1152/gfx1153 APU architectures where AOTriton isn't yet supported. |
+| `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL` | `1` | Enables the experimental ROCm AOTriton path. Applied on supported modern ROCm architectures, and excluded on any target without AOTriton support. |
 | `FLASH_ATTENTION_TRITON_AMD_ENABLE` | `TRUE` | Enables the Triton-based Flash Attention implementation for AMD GPUs, providing an efficient attention path when the native ROCm Flash Attention is unavailable and instead provided by a separate FA Python package. |
-| `COMFYUI_ENABLE_MIOPEN` | `1` | Keeps the MIOpen-backed path enabled in ComfyUI on RDNA3 / RDNA3.5 / RDNA4 GPUs. |
+| `COMFYUI_ENABLE_MIOPEN` | `1` | Keeps the MIOpen-backed path enabled in ComfyUI and ReForge on RDNA3 and newer GPUs and CDNA devices. |
+| `ENABLE_MIOPEN` | `1` | Keeps the MIOpen-backed path enabled in Forge Neo on RDNA3 and newer GPUs and CDNA devices. |
 | `PYTORCH_ALLOC_CONF` | `max_split_size_mb:512,garbage_collection_threshold:0.8` | |
 
-Environment Variables automatically enabled for legacy AMD GPU architectures (Vega/GCN5, RDNA1, RDNA2) where certain backend paths are not supported by the hardware or supported well:
+Environment Variables automatically enabled for legacy AMD GPU architectures (Vega/GCN5, CDNA1 / `gfx908`, RDNA1, RDNA2) where certain backend paths are not supported by the hardware or supported well:
 | Variable | Value | Notes |
 |---|---|---|
 | `TORCH_BACKENDS_CUDA_FLASH_SDP_ENABLED` | `0` | Disables the Flash SDP backend. |
@@ -164,12 +166,9 @@ Environment Variables automatically enabled for legacy AMD GPU architectures (Ve
 
 
 > [!NOTE]
-> Linux installs do not currently get the same automatic overrides, so they will need to be enabled by the user.
+> ComfyUI-Zluda is not managed by Stability Matrix's internal ROCm handling. If you're using the ComfyUI-Zluda package specifically, it also sets its own environment variables at launch similar to some of the above: `FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE`, `MIOPEN_FIND_MODE=2`, `MIOPEN_LOG_LEVEL=3`, and `ZLUDA_COMGR_LOG_LEVEL=1`.
 
-> [!NOTE]
-> ComfyUI-Zluda is not managed by Stability Matrix's internal ROCm handling. If you're using the ComfyUI-Zluda package specifically, it also sets its own environment variables at launch similar to some of the above: `FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE`, `MIOPEN_FIND_MODE=2`, `MIOPEN_LOG_LEVEL=3`, and `ZLUDA_COMGR_LOG_LEVEL=1`. If you're wondering why those already appear to be set for a ZLUDA install, this is why.
-
-Whatever you set in Stability Matrix's own environment-variable editor is applied last, so it always overrides these auto-applied defaults if the same variable name is used.
+Whatever gets set in Stability Matrix's own environment-variable editor is applied last, so it always overrides these auto-applied defaults if the same variable name is used.
 
 For a broader reference, see the [official ROCm environment variable documentation](https://rocm.docs.amd.com/en/latest/reference/env-variables.html) and the [official MIOpen environment variable documentation](https://rocm.docs.amd.com/projects/MIOpen/en/latest/reference/env_variables.html).
 

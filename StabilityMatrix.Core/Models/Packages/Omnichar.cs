@@ -5,9 +5,11 @@ using StabilityMatrix.Core.Helper.Cache;
 using StabilityMatrix.Core.Helper.HardwareInfo;
 using StabilityMatrix.Core.Models.FileInterfaces;
 using StabilityMatrix.Core.Models.Progress;
+using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
 using StabilityMatrix.Core.Python;
 using StabilityMatrix.Core.Services;
+using StabilityMatrix.Core.Services.Rocm;
 
 namespace StabilityMatrix.Core.Models.Packages;
 
@@ -18,7 +20,8 @@ public partial class Omnichar(
     IDownloadService downloadService,
     IPrerequisiteHelper prerequisiteHelper,
     IPyInstallationManager pyInstallationManager,
-    IPipWheelService pipWheelService
+    IPipWheelService pipWheelService,
+    IRocmPackageHelper rocmPackageHelper
 )
     : BaseGitPackage(
         githubApi,
@@ -54,7 +57,24 @@ public partial class Omnichar(
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_11_13;
 
     public override IEnumerable<TorchIndex> AvailableTorchIndices =>
-        [TorchIndex.Cpu, TorchIndex.Cuda, TorchIndex.Mps];
+        [TorchIndex.Cpu, TorchIndex.Cuda, TorchIndex.Rocm, TorchIndex.Mps];
+
+    private bool HasRocmSupport() => rocmPackageHelper.GetCompatibility().IsCompatible;
+
+    protected override IRocmPackageHelper? RocmPackageHelper => rocmPackageHelper;
+
+    protected override RocmPackageProfile? GetRocmProfile(PyVersion pythonVersion) =>
+        OmnicharRocmProfile.Default;
+
+    public override TorchIndex GetRecommendedTorchVersion()
+    {
+        if (PreferNvidiaGpu())
+        {
+            return TorchIndex.Cuda;
+        }
+
+        return HasRocmSupport() ? TorchIndex.Rocm : base.GetRecommendedTorchVersion();
+    }
 
     // Takes are written into each project's own folder, not one shared output directory.
     public override string OutputFolderName => string.Empty;
@@ -203,10 +223,57 @@ public partial class Omnichar(
             )
             .ConfigureAwait(false);
 
+        var torchIndex = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
+
+        if (torchIndex == TorchIndex.Rocm)
+        {
+            if (!HasRocmSupport())
+            {
+                throw new InvalidOperationException(
+                    rocmPackageHelper.GetCompatibility().FailureReason
+                        ?? "This machine cannot use ROCm, so the ROCm torch build cannot be installed."
+                );
+            }
+
+            await TryInstallRocmTorchAsync(
+                    venvRunner,
+                    options,
+                    installedPackage,
+                    progress,
+                    onConsoleOutput,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            var rocmConfig = await BuildRocmInstallConfigAsync(
+                    venvRunner,
+                    options.PythonOptions.PythonVersion ?? RecommendedPythonVersion,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            rocmConfig = rocmConfig with
+            {
+                PostInstallPipArgs = FrontendRequirement(options.VersionOptions.VersionTag),
+            };
+
+            await StandardPipInstallProcessAsync(
+                    venvRunner,
+                    options,
+                    installedPackage,
+                    rocmConfig,
+                    onConsoleOutput,
+                    progress,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            progress?.Report(new ProgressReport(1, "Install complete", isIndeterminate: false));
+            return;
+        }
+
         // Torch goes in first from the index picked for this GPU, so the engine's install below
         // finds it satisfied instead of pulling a second, generic build from PyPI.
         progress?.Report(new ProgressReport(-1f, "Installing torch...", isIndeterminate: true));
-        var torchIndex = options.PythonOptions.TorchIndex ?? GetRecommendedTorchVersion();
         var cuda =
             torchIndex == TorchIndex.Cuda
                 ? PickCudaTorch(
@@ -314,6 +381,24 @@ public partial class Omnichar(
         // Updates come through Stability Matrix, so the engine shouldn't point users at pip.
         VenvRunner.UpdateEnvironmentVariables(env => env.SetItem("INLINE_NO_UPDATE_CHECK", "1"));
 
+        var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
+
+        if (rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
+        {
+            VenvRunner.UpdateEnvironmentVariables(env =>
+                env.SetItems(
+                    rocmPackageHelper.BuildLaunchEnvironment(
+                        RequireRocmProfile(PyVersion.Parse(installedPackage.PythonVersion))
+                    )
+                )
+            );
+        }
+
+        foreach (var line in GetLaunchNoticeLines(installedPackage))
+        {
+            onConsoleOutput?.Invoke(ProcessOutput.FromStdOutLine($"{line}{Environment.NewLine}"));
+        }
+
         if (await WarnIfNvidiaDriverBelowCu130MinimumAsync(VenvRunner, onConsoleOutput).ConfigureAwait(false))
         {
             return;
@@ -362,4 +447,16 @@ public partial class Omnichar(
 
     [GeneratedRegex(@"(?<scheme>https?)://(?<host>\[[0-9A-Fa-f:.]+\]|[^\s:/\[\]]+):(?<port>\d+)")]
     private static partial Regex WebUrlRegex();
+
+    private IReadOnlyList<string> GetLaunchNoticeLines(InstalledPackage installedPackage)
+    {
+        var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
+
+        if (!rocmPackageHelper.ShouldApplyLaunchEnvironment(selectedTorchIndex))
+        {
+            return [];
+        }
+
+        return [.. rocmPackageHelper.GetLaunchNoticeLines(selectedTorchIndex)];
+    }
 }

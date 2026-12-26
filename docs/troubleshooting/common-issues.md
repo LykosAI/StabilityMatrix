@@ -76,10 +76,14 @@ Older GPUs may need an older PyTorch build than the current default. Stability M
 The current default CUDA wheels require a recent NVIDIA driver. ComfyUI checks your driver on launch and warns if it is older than the required version, suggesting either a driver update or an older Torch index. Updating your NVIDIA driver is the usual fix; the driver-version detail is covered in [NVIDIA (CUDA)](../advanced/hardware-support.md#nvidia-cuda).
 
 **AMD GPU on Windows: which backend should I use?**
-AMD on Windows has three paths (native ROCm preview, ZLUDA, and DirectML), and the right one depends on your specific GPU. Rather than duplicate that here, see [AMD on Windows](../advanced/hardware-support.md#amd-on-windows) for the full breakdown and caveats.
+AMD on Windows can use native ROCm (see [AMD (ROCm)](../advanced/hardware-support.md#amd-rocm)), ZLUDA, or DirectML (see [AMD on Windows (ZLUDA and DirectML)](../advanced/hardware-support.md#amd-on-windows-zluda-and-directml)). The right path depends on your specific GPU but in most cases, ROCm will be the backend to select at install, which Stability Matrix auto selects for you by default when using supported hardware.
 
-**Your GPU is not recognized (for example the newest APUs).**
-Hardware detection works from GPU names and compute capability, so very new or unusual parts can be missed. As noted in [Hardware Support](../advanced/hardware-support.md#how-backends-are-chosen), some GPUs still work with manual configuration even when no badge appears; you can set the PyTorch Index manually and test.
+**Your GPU is not recognized or is unsupported (for example certain Ryzen iGPUs, an older GPU, or a newly released AMD APU or GPU).**
+Hardware detection works from GPU names and compute capability on NVIDIA, and the driver-reported `gfx` target on AMD (AMD's architecture identifier for the GPU's instruction set), so very new or unusual parts can still be missed. For AMD, check the install log for the detected `gfx` target and whether the matching `amd-torch-device-*` package is available.
+
+Pre-Vega GPUs and weak integrated GPUs such as certain Ryzen iGPUs are treated as ROCm-incompatible by design, even where ROCm builds exist. See [Hardware Support](../advanced/hardware-support.md#amd-rocm) for the affected GPU families, the reason for this policy, and how a manually installed ROCm PyTorch build behaves.
+
+Any other AMD GPU is accepted by the compatibility check, including newer models, and checked for a matching device package during install; if no device package is published, the install stops with a message naming it. When the compatibility check fails, packages fall back to another supported backend or CPU. As noted in [Hardware Support](../advanced/hardware-support.md#how-backends-are-chosen), some GPUs still work with manual configuration even when no badge appears; you can set the PyTorch Index manually and test.
 
 **`torch.cuda.OutOfMemoryError` or other out-of-memory errors during generation.**
 This means the workload exceeded your available VRAM, not a Stability Matrix bug. Try a smaller image or batch size, a lower-VRAM model, or a VRAM-optimization flag if your package offers one. Tuning PyTorch's allocator via `PYTORCH_ALLOC_CONF` can help with fragmentation-related OOM; see [PyTorch and CUDA Variables](../advanced/environment-variables.md#pytorch-and-cuda-variables). The VRAM guidance in the [Overview](../getting-started/overview.md#system-requirements) is a useful sanity check for what a given model family needs.

@@ -255,9 +255,6 @@ public class Reforge(
         InstallPackageOptions options
     ) => ForgeDependencies.PrepareReforge(installLocation, options.PythonOptions.PythonVersion);
 
-    // Existing pin for non-CUDA torch indices; CUDA builds select their own stack below.
-    protected override string TorchVersionSpec => "==2.9.0";
-
     protected override string GetTorchVersionSpec(TorchIndex torchIndex, bool isLegacyNvidia) =>
         torchIndex == TorchIndex.Cuda
             ? isLegacyNvidia
@@ -273,10 +270,6 @@ public class Reforge(
             : base.GetTorchvisionVersionSpec(torchIndex, isLegacyNvidia);
 
     protected override string GetCudaIndex(bool isLegacyNvidia) => isLegacyNvidia ? "cu126" : "cu134";
-
-    // The rocm7.2 index has no torch 2.9.x, so with the ==2.9.0 pin pip would fall back to the
-    // CUDA wheel from PyPI on Linux AMD installs (#1669). rocm6.4 hosts 2.9.0+rocm6.4.
-    protected override string RocmIndexName => "rocm6.4";
 
     protected override ImmutableDictionary<string, string> GetEnvVars(
         ImmutableDictionary<string, string> env,

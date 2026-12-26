@@ -3,6 +3,7 @@ using Injectio.Attributes;
 using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.Cache;
 using StabilityMatrix.Core.Helper.HardwareInfo;
+using StabilityMatrix.Core.Models;
 using StabilityMatrix.Core.Models.Progress;
 using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
@@ -44,6 +45,41 @@ public class Reforge(
     public override bool OfferInOneClickInstaller => true;
     public override PackageType PackageType => PackageType.SdInference;
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
+
+    public override Dictionary<SharedFolderType, IReadOnlyList<string>> SharedFolders =>
+        new()
+        {
+            [SharedFolderType.StableDiffusion] = ["models/Stable-diffusion/sd"],
+            [SharedFolderType.Lora] = ["models/Lora"],
+            [SharedFolderType.LyCORIS] = ["models/LyCORIS"],
+            [SharedFolderType.ESRGAN] = ["models/ESRGAN"],
+            [SharedFolderType.GFPGAN] = ["models/GFPGAN"],
+            [SharedFolderType.RealESRGAN] = ["models/RealESRGAN"],
+            [SharedFolderType.SwinIR] = ["models/SwinIR"],
+            [SharedFolderType.ApproxVAE] = ["models/VAE-approx"],
+            [SharedFolderType.VAE] = ["models/VAE"],
+            [SharedFolderType.DeepDanbooru] = ["models/deepbooru"],
+            [SharedFolderType.Karlo] = ["models/karlo"],
+            [SharedFolderType.Embeddings] = ["embeddings"],
+            [SharedFolderType.Hypernetwork] = ["models/hypernetworks"],
+            [SharedFolderType.ControlNet] = ["models/ControlNet/ControlNet"],
+            [SharedFolderType.Codeformer] = ["models/Codeformer"],
+            [SharedFolderType.LDSR] = ["models/LDSR"],
+            [SharedFolderType.AfterDetailer] = ["models/adetailer"],
+            [SharedFolderType.T2IAdapter] = ["models/ControlNet/T2IAdapter"],
+            [SharedFolderType.IpAdapter] = ["models/ipadapter/IpAdapter"],
+            [SharedFolderType.IpAdapters15] = ["models/ipadapter/IpAdapters15"],
+            [SharedFolderType.IpAdaptersXl] = ["models/ipadapter/IpAdaptersXl"],
+            [SharedFolderType.SVD] = ["models/svd"],
+            [SharedFolderType.TextEncoders] = ["models/text_encoders"],
+            [SharedFolderType.DiffusionModels] = ["models/diffusion_models"],
+            [SharedFolderType.ClipVision] = ["models/clip_vision"],
+            [SharedFolderType.ModelPatches] = ["models/model_patches"],
+            [SharedFolderType.LatentUpscaleModels] = ["models/latent_upscale_models"],
+            [SharedFolderType.AudioEncoders] = ["models/audio_encoders"],
+            [SharedFolderType.GeometryEstimation] = ["models/geometry_estimation"],
+            [SharedFolderType.BackgroundRemoval] = ["models/background_removal"],
+        };
 
     private const string StableDiffusionRepoOverride =
         "https://github.com/joypaul162/Stability-AI-stablediffusion.git";

@@ -1641,6 +1641,15 @@ namespace StabilityMatrix.Avalonia.Languages {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Are you sure you want to exit? Installs and updates in progress will be stopped, and running packages will be closed..
+        /// </summary>
+        public static string Label_ConfirmExitDetail_InProgress {
+            get {
+                return ResourceManager.GetString("Label_ConfirmExitDetail_InProgress", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Confirm Password.
         /// </summary>
         public static string Label_ConfirmPassword {
@@ -3577,6 +3586,15 @@ namespace StabilityMatrix.Avalonia.Languages {
         public static string Label_PackageEnvironment {
             get {
                 return ResourceManager.GetString("Label_PackageEnvironment", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Couldn&apos;t launch package.
+        /// </summary>
+        public static string Label_PackageLaunchFailed {
+            get {
+                return ResourceManager.GetString("Label_PackageLaunchFailed", resourceCulture);
             }
         }
         

@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using AsyncAwaitBestPractices;
@@ -19,11 +19,17 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
 
     private readonly ConcurrentDictionary<Guid, (TrackedDownload Download, FileStream Stream)> downloads =
         new();
-    private readonly ConcurrentQueue<TrackedDownload> pendingDownloads = new();
-    private readonly SemaphoreSlim downloadSemaphore;
+    private readonly ConcurrentQueue<(TrackedDownload Download, bool Resume)> pendingDownloads = new();
+    private readonly object admissionGate = new();
+    private readonly HashSet<Guid> admittedDownloads = [];
+    private readonly SemaphoreSlim queueProcessor = new(1, 1);
+    private volatile bool disposed;
 
     public IEnumerable<TrackedDownload> Downloads => downloads.Values.Select(x => x.Download);
-    public IEnumerable<TrackedDownload> PendingDownloads => pendingDownloads;
+    public IEnumerable<TrackedDownload> PendingDownloads =>
+        pendingDownloads
+            .Select(entry => entry.Download)
+            .Where(download => download.ProgressState == ProgressState.Pending);
 
     /// <inheritdoc />
     public event EventHandler<TrackedDownload>? DownloadAdded;
@@ -31,7 +37,6 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
 
     private int MaxConcurrentDownloads { get; set; }
 
-    private bool IsQueueEnabled => MaxConcurrentDownloads > 0;
     public int ActiveDownloads =>
         downloads.Count(kvp => kvp.Value.Download.ProgressState == ProgressState.Working);
 
@@ -55,11 +60,22 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
             if (!downloadsDir.Exists)
                 return;
 
-            LoadInProgressDownloads(downloadsDir);
+            try
+            {
+                LoadInProgressDownloads(downloadsDir);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A disconnected or locked drive can report the folder as present and still fail to list it
+                logger.LogWarning(
+                    e,
+                    "Could not load in-progress downloads from {DownloadsDir}",
+                    downloadsDir.FullPath
+                );
+            }
         });
 
         MaxConcurrentDownloads = settingsManager.Settings.MaxConcurrentDownloads;
-        downloadSemaphore = new SemaphoreSlim(MaxConcurrentDownloads);
     }
 
     private void OnDownloadAdded(TrackedDownload download)
@@ -103,141 +119,160 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
         OnDownloadAdded(download);
     }
 
-    public async Task TryStartDownload(TrackedDownload download)
-    {
-        if (IsQueueEnabled && ActiveDownloads >= MaxConcurrentDownloads)
-        {
-            logger.LogDebug("Download {Download} is pending", download.FileName);
-            pendingDownloads.Enqueue(download);
-            download.SetPending();
-            UpdateJsonForDownload(download);
-            return;
-        }
-
-        if (!IsQueueEnabled || await downloadSemaphore.WaitAsync(0).ConfigureAwait(false))
-        {
-            logger.LogDebug("Starting download {Download}", download.FileName);
-            download.Start();
-            OnDownloadStarted(download);
-        }
-        else
-        {
-            logger.LogDebug("Download {Download} is pending", download.FileName);
-            pendingDownloads.Enqueue(download);
-            download.SetPending();
-            UpdateJsonForDownload(download);
-        }
-    }
-
-    public async Task TryRestartDownload(TrackedDownload download)
-    {
-        // Re-create the backing JSON file and re-add to the dictionary.
-        // Downloads are removed on failure, so this restores the tracking entry
-        // so that subsequent state-change events can persist normally.
-        var downloadsDir = new DirectoryPath(settingsManager.DownloadsDirectory);
-        downloadsDir.Create();
-        var jsonFile = downloadsDir.JoinFile($"{download.Id}.json");
-
-        var jsonFileStream = new FileStream(
-            jsonFile.Info.FullName,
-            FileMode.Create,
-            FileAccess.ReadWrite,
-            FileShare.Read,
-            bufferSize: 4096,
-            useAsync: true
-        );
-        var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(download);
-
-        try
-        {
-            await jsonFileStream.WriteAsync(jsonBytes).ConfigureAwait(false);
-            await jsonFileStream.FlushAsync().ConfigureAwait(false);
-
-            // Handlers are already attached from the original AddDownload call.
-            if (!downloads.TryAdd(download.Id, (download, jsonFileStream)))
-            {
-                // Already tracked; discard the newly opened stream.
-                await jsonFileStream.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-        catch
-        {
-            await jsonFileStream.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
-
-        await TryResumeDownload(download).ConfigureAwait(false);
-    }
+    public Task TryStartDownload(TrackedDownload download) => StartOrQueue(download, resume: false);
 
     public async Task TryResumeDownload(TrackedDownload download)
     {
-        if (IsQueueEnabled && ActiveDownloads >= MaxConcurrentDownloads)
+        // Pause signals cancellation before the old transfer has left the temp file.
+        Task? stopping;
+        lock (download.StateGate)
         {
-            logger.LogDebug("Download {Download} is pending", download.FileName);
-            pendingDownloads.Enqueue(download);
-            download.SetPending();
-            UpdateJsonForDownload(download);
-            return;
+            stopping = download.ProgressState == ProgressState.Paused ? download.CurrentTask : null;
         }
 
-        if (!IsQueueEnabled || await downloadSemaphore.WaitAsync(0).ConfigureAwait(false))
+        if (stopping is not null)
+            await stopping.ConfigureAwait(false);
+
+        await StartOrQueue(download, resume: true).ConfigureAwait(false);
+    }
+
+    private Task StartOrQueue(TrackedDownload download, bool resume)
+    {
+        lock (download.StateGate)
         {
-            logger.LogDebug("Resuming download {Download}", download.FileName);
-            download.Resume();
+            // A pending item already has a queue entry. The drain owns that entry.
+            if (
+                disposed
+                || !downloads.ContainsKey(download.Id)
+                || (
+                    download.ProgressState != ProgressState.Inactive
+                    && !(resume && download.ProgressState == ProgressState.Paused)
+                )
+            )
+            {
+                return Task.CompletedTask;
+            }
+
+            if (TryAdmit(download))
+            {
+                StartAdmittedDownload(download, resume);
+            }
+            else
+            {
+                logger.LogDebug("Download {Download} is pending", download.FileName);
+                download.SetPending();
+                pendingDownloads.Enqueue((download, resume));
+                SchedulePendingDownloads();
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private bool TryAdmit(TrackedDownload download)
+    {
+        lock (admissionGate)
+        {
+            if (admittedDownloads.Contains(download.Id))
+                return true;
+
+            if (MaxConcurrentDownloads > 0 && admittedDownloads.Count >= MaxConcurrentDownloads)
+                return false;
+
+            admittedDownloads.Add(download.Id);
+            return true;
+        }
+    }
+
+    private bool HasCapacity()
+    {
+        lock (admissionGate)
+        {
+            return MaxConcurrentDownloads <= 0 || admittedDownloads.Count < MaxConcurrentDownloads;
+        }
+    }
+
+    private void ReleaseAdmission(TrackedDownload download)
+    {
+        lock (admissionGate)
+        {
+            admittedDownloads.Remove(download.Id);
+        }
+    }
+
+    private void StartAdmittedDownload(TrackedDownload download, bool resume)
+    {
+        try
+        {
+            logger.LogDebug(
+                "{Action} download {Download}",
+                resume ? "Resuming" : "Starting",
+                download.FileName
+            );
+
+            if (resume)
+                download.Resume();
+            else
+                download.Start();
+
             OnDownloadStarted(download);
         }
-        else
+        finally
         {
-            logger.LogDebug("Download {Download} is pending", download.FileName);
-            pendingDownloads.Enqueue(download);
-            download.SetPending();
-            UpdateJsonForDownload(download);
+            if (download.CurrentTask is null)
+                ReleaseAdmission(download);
+        }
+    }
+
+    public Task TryRestartDownload(TrackedDownload download)
+    {
+        lock (download.StateGate)
+        {
+            if (
+                disposed
+                || download.ProgressState != ProgressState.Failed
+                || downloads.ContainsKey(download.Id)
+            )
+                return Task.CompletedTask;
+
+            var downloadsDir = new DirectoryPath(settingsManager.DownloadsDirectory);
+            downloadsDir.Create();
+            var jsonFile = downloadsDir.JoinFile($"{download.Id}.json");
+            var stream = jsonFile.Info.Open(FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
+            try
+            {
+                download.ResetAttempts();
+                stream.Write(JsonSerializer.SerializeToUtf8Bytes(download));
+                stream.Flush();
+                downloads.TryAdd(download.Id, (download, stream));
+            }
+            catch
+            {
+                download.ProgressState = ProgressState.Failed;
+                stream.Dispose();
+                throw;
+            }
+
+            return StartOrQueue(download, resume: true);
         }
     }
 
     public void UpdateMaxConcurrentDownloads(int newMax)
     {
-        if (newMax <= 0)
+        lock (admissionGate)
         {
-            MaxConcurrentDownloads = 0;
-            return;
+            if (MaxConcurrentDownloads == newMax)
+                return;
+
+            logger.LogInformation(
+                "Updating max concurrent downloads from {OldMax} to {NewMax}",
+                MaxConcurrentDownloads,
+                newMax
+            );
+            MaxConcurrentDownloads = newMax;
         }
 
-        var oldMax = MaxConcurrentDownloads;
-        MaxConcurrentDownloads = newMax;
-
-        if (oldMax == newMax)
-            return;
-
-        logger.LogInformation("Updating max concurrent downloads from {OldMax} to {NewMax}", oldMax, newMax);
-
-        if (newMax > oldMax)
-        {
-            downloadSemaphore.Release(newMax - oldMax);
-            ProcessPendingDownloads().SafeFireAndForget();
-        }
-        // When reducing, we don't need to do anything immediately.
-        // The system will naturally adjust as downloads complete or are paused/resumed.
-
-        AdjustSemaphoreCount();
-    }
-
-    private void AdjustSemaphoreCount()
-    {
-        var currentCount = downloadSemaphore.CurrentCount;
-        var targetCount = MaxConcurrentDownloads - ActiveDownloads;
-
-        if (currentCount < targetCount)
-        {
-            downloadSemaphore.Release(targetCount - currentCount);
-        }
-        else if (currentCount > targetCount)
-        {
-            for (var i = 0; i < currentCount - targetCount; i++)
-            {
-                downloadSemaphore.Wait(0);
-            }
-        }
+        SchedulePendingDownloads();
     }
 
     /// <summary>
@@ -245,21 +280,19 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
     /// </summary>
     private void UpdateJsonForDownload(TrackedDownload download)
     {
-        // The download may have already been removed from the dictionary (e.g. it failed and was
-        // then dismissed). In that case there is nothing to persist, so skip silently.
-        if (!downloads.TryGetValue(download.Id, out var downloadInfo))
-            return;
+        // Hold the same lock as terminal removal, from lookup through flush.
+        lock (download.StateGate)
+        {
+            if (!downloads.TryGetValue(download.Id, out var downloadInfo))
+                return;
 
-        // Serialize to json
-        var json = JsonSerializer.Serialize(download);
-        var jsonBytes = Encoding.UTF8.GetBytes(json);
-
-        // Write to file
-        var (_, fs) = downloadInfo;
-        fs.Seek(0, SeekOrigin.Begin);
-        fs.Write(jsonBytes);
-        fs.SetLength(jsonBytes.Length);
-        fs.Flush();
+            var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(download);
+            var (_, fs) = downloadInfo;
+            fs.Seek(0, SeekOrigin.Begin);
+            fs.Write(jsonBytes);
+            fs.SetLength(jsonBytes.Length);
+            fs.Flush();
+        }
     }
 
     private void AttachHandlers(TrackedDownload download)
@@ -267,30 +300,61 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
         download.ProgressStateChanged += TrackedDownload_OnProgressStateChanged;
     }
 
-    private async Task ProcessPendingDownloads()
+    private void SchedulePendingDownloads()
     {
-        while (pendingDownloads.TryPeek(out var nextDownload))
-        {
-            if (ActiveDownloads >= MaxConcurrentDownloads)
-            {
-                break;
-            }
+        // Do not take another item's state lock on the caller's state-change stack.
+        Task.Run(ProcessPendingDownloads)
+            .SafeFireAndForget(onException: exception =>
+                logger.LogError(exception, "Failed to process queued downloads")
+            );
+    }
 
-            if (pendingDownloads.TryDequeue(out nextDownload))
+    internal async Task ProcessPendingDownloads()
+    {
+        await queueProcessor.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            while (!disposed && HasCapacity() && pendingDownloads.TryDequeue(out var entry))
             {
-                if (nextDownload.DownloadedBytes > 0)
+                var nextDownload = entry.Download;
+                lock (nextDownload.StateGate)
                 {
-                    await TryResumeDownload(nextDownload).ConfigureAwait(false);
-                }
-                else
-                {
-                    await TryStartDownload(nextDownload).ConfigureAwait(false);
+                    if (disposed)
+                        return;
+
+                    if (
+                        nextDownload.ProgressState != ProgressState.Pending
+                        || !downloads.ContainsKey(nextDownload.Id)
+                    )
+                    {
+                        continue;
+                    }
+
+                    if (!TryAdmit(nextDownload))
+                    {
+                        // Another submission took the free slot. Its completion will retry the queue.
+                        pendingDownloads.Enqueue(entry);
+                        return;
+                    }
+
+                    try
+                    {
+                        StartAdmittedDownload(nextDownload, entry.Resume);
+                    }
+                    catch (Exception exception)
+                    {
+                        logger.LogError(
+                            exception,
+                            "Failed to start queued download {Download}",
+                            nextDownload.Id
+                        );
+                    }
                 }
             }
-            else
-            {
-                break;
-            }
+        }
+        finally
+        {
+            queueProcessor.Release();
         }
     }
 
@@ -304,40 +368,48 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
             return;
         }
 
-        // Update json file
-        UpdateJsonForDownload(download);
-
-        // If the download is completed, remove it from the dictionary and delete the json file
         if (e is ProgressState.Success or ProgressState.Failed or ProgressState.Cancelled)
         {
-            if (downloads.TryRemove(download.Id, out var downloadInfo))
+            try
             {
-                downloadInfo.Item2.Dispose();
-                // Delete json file
-                new DirectoryPath(settingsManager.DownloadsDirectory)
-                    .JoinFile($"{download.Id}.json")
-                    .Delete();
-                logger.LogDebug("Removed download {Download}", download.FileName);
-
-                if (IsQueueEnabled)
+                lock (download.StateGate)
                 {
-                    try
+                    if (downloads.TryRemove(download.Id, out var downloadInfo))
                     {
-                        downloadSemaphore.Release();
+                        downloadInfo.Stream.Dispose();
+                        new DirectoryPath(settingsManager.DownloadsDirectory)
+                            .JoinFile($"{download.Id}.json")
+                            .Delete();
+                        logger.LogDebug("Removed download {Download}", download.FileName);
                     }
-                    catch (SemaphoreFullException)
-                    {
-                        // Ignore
-                    }
-
-                    ProcessPendingDownloads().SafeFireAndForget();
                 }
             }
+            finally
+            {
+                if (
+                    e == ProgressState.Cancelled
+                    && download.IsPauseCompleting
+                    && download.CurrentTask is { } stopping
+                )
+                    ReleaseAfterSupersession(download, stopping)
+                        .SafeFireAndForget(onException: ex =>
+                            logger.LogError(ex, "Failed to close superseded download {Download}", download.Id)
+                        );
+                else
+                    ReleaseAndDrain(download);
+            }
         }
-        else if (e is ProgressState.Paused && IsQueueEnabled)
+        else
         {
-            downloadSemaphore.Release();
-            ProcessPendingDownloads().SafeFireAndForget();
+            try
+            {
+                UpdateJsonForDownload(download);
+            }
+            finally
+            {
+                if (e == ProgressState.Inactive && download.IsPauseCompleting)
+                    ReleaseAndDrain(download);
+            }
         }
 
         // On successes, run the continuation action
@@ -360,9 +432,29 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
         }
     }
 
+    private async Task ReleaseAfterSupersession(TrackedDownload download, Task stopping)
+    {
+        try
+        {
+            await stopping.ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseAndDrain(download);
+        }
+    }
+
+    private void ReleaseAndDrain(TrackedDownload download)
+    {
+        ReleaseAdmission(download);
+        if (!disposed)
+            SchedulePendingDownloads();
+    }
+
     private void LoadInProgressDownloads(DirectoryPath downloadsDir)
     {
-        logger.LogDebug("Indexing in-progress downloads at {DownloadsDir}...", downloadsDir);
+        // FullPath, since DirectoryPath is IEnumerable and the log formatter would list its contents
+        logger.LogDebug("Indexing in-progress downloads at {DownloadsDir}...", downloadsDir.FullPath);
 
         var jsonFiles = downloadsDir.Info.EnumerateFiles("*.json", EnumerationOptionConstants.TopLevelOnly);
 
@@ -411,7 +503,7 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
 
                 if (download.ProgressState == ProgressState.Pending)
                 {
-                    pendingDownloads.Enqueue(download);
+                    pendingDownloads.Enqueue((download, download.DownloadedBytes > 0));
                 }
 
                 AttachHandlers(download);
@@ -469,10 +561,14 @@ public class TrackedDownloadService : ITrackedDownloadService, IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        foreach (var (download, fs) in downloads.Values)
+        disposed = true;
+        foreach (var download in Downloads)
         {
-            if (download.ProgressState == ProgressState.Working)
+            lock (download.StateGate)
             {
+                if (download.ProgressState != ProgressState.Working && !download.HasPendingRetry)
+                    continue;
+
                 try
                 {
                     download.Pause();

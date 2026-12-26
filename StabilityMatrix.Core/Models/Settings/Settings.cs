@@ -399,10 +399,7 @@ public class Settings
     public Dictionary<string, string> InferenceDockLayouts { get; set; } = [];
 
     [JsonIgnore]
-    public bool IsHolidayModeActive =>
-        HolidayModeSetting == HolidayMode.Automatic
-            ? DateTimeOffset.Now.Month == 12
-            : HolidayModeSetting == HolidayMode.Enabled;
+    public bool IsHolidayModeActive => HolidayModeSetting.IsActiveOn(DateTimeOffset.Now);
 
     public void RemoveInstalledPackageAndUpdateActive(InstalledPackage package)
     {

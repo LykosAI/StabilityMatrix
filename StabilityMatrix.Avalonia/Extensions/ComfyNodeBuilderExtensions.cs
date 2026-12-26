@@ -126,7 +126,7 @@ public static class ComfyNodeBuilderExtensions
     )
     {
         // Get source image
-        var sourceImageRelativePath = Path.Combine("Inference", image.GetHashGuidFileNameCached());
+        var sourceImageRelativePath = image.GetHashGuidFileNameCached("Inference");
 
         // Load source
         var loadImage = builder.Nodes.AddTypedNode(
@@ -182,8 +182,8 @@ public static class ComfyNodeBuilderExtensions
     )
     {
         // Get image paths
-        var sourceImageRelativePath = Path.Combine("Inference", image.GetHashGuidFileNameCached());
-        var maskImageRelativePath = Path.Combine("Inference", mask.GetHashGuidFileNameCached());
+        var sourceImageRelativePath = image.GetHashGuidFileNameCached("Inference");
+        var maskImageRelativePath = mask.GetHashGuidFileNameCached("Inference");
 
         // Load image
         var loadImage = builder.Nodes.AddTypedNode(

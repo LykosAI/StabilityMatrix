@@ -359,7 +359,6 @@ public class CivitBrowserFilterTests
         new(
             settings,
             CompatApi(),
-            Substitute.For<ICivitTRPCApi>(),
             NullLogger<CivitDetailsPageViewModel>.Instance,
             Substitute.For<INotificationService>(),
             Substitute.For<INavigationService<MainWindowViewModel>>(),

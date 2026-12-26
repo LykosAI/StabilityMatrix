@@ -1083,12 +1083,21 @@
                         FontSize="15"
                         FontWeight="Bold"
                         Text="{x:Static lang:Resources.Label_About}" />
-                    <Image
-                        Width="112"
-                        Height="112"
-                        Margin="8"
-                        HorizontalAlignment="Left"
-                        Source="/Assets/Icon.png" />
+                    <Panel Margin="8" HorizontalAlignment="Left">
+                        <Image
+                            Width="112"
+                            Height="112"
+                            Source="/Assets/Icon.png" />
+                        <Image
+                            Width="76"
+                            Margin="58,-34,0,0"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            IsHitTestVisible="False"
+                            IsVisible="{Binding IsHolidayModeActive}"
+                            RenderOptions.BitmapInterpolationMode="HighQuality"
+                            Source="/Assets/santahat.png" />
+                    </Panel>
                     <TextBlock
                         Margin="8"
                         FontWeight="Medium"

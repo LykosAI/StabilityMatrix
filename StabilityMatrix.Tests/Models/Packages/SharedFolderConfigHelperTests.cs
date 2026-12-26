@@ -530,6 +530,53 @@ public class SharedFoldersConfigHelperTests
         Assert.IsTrue(ipAdapterArray.Any(n => n?.GetValue<string>() == expectedIpXlPath));
     }
 
+    [TestMethod]
+    public async Task Yaml_DuplicateKeyInExistingFile_ThrowsWithPathAndLeavesFileUnchanged()
+    {
+        var packageRoot = Path.Combine(Path.GetTempPath(), $"sm-yaml-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(packageRoot);
+
+        try
+        {
+            const string original = """
+                comfyui:
+                  latent_upscale_models: models/latent_upscale_models
+                  latent_upscale_models: models/latent_upscale_models
+                """;
+            var configPath = Path.Combine(packageRoot, "extra_model_paths.yaml");
+            await File.WriteAllTextAsync(configPath, original);
+
+            var layout = new SharedFolderLayout
+            {
+                RelativeConfigPath = "extra_model_paths.yaml",
+                ConfigFileType = ConfigFileType.Yaml,
+                Rules = ImmutableList.Create(
+                    new SharedFolderLayoutRule
+                    {
+                        SourceTypes = [SharedFolderType.StableDiffusion],
+                        ConfigDocumentPaths = ["checkpoints"],
+                    }
+                ),
+            };
+
+            var exception = await Assert.ThrowsExceptionAsync<YamlDotNet.Core.YamlException>(() =>
+                SharedFoldersConfigHelper.UpdateConfigFileForSharedAsync(
+                    layout,
+                    packageRoot,
+                    MockSharedModelsRoot
+                )
+            );
+
+            StringAssert.Contains(exception.Message, configPath);
+            StringAssert.Contains(exception.Message, "Duplicate key latent_upscale_models");
+            Assert.AreEqual(original, await File.ReadAllTextAsync(configPath));
+        }
+        finally
+        {
+            Directory.Delete(packageRoot, true);
+        }
+    }
+
     // Add more tests:
     // - Starting with an existing config file and modifying it.
     // - Testing specific ConfigSharingOptions (AlwaysWriteArray for JSON, different RootKey for YAML).

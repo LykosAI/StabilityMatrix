@@ -184,4 +184,62 @@ public class ComfyClientFakeServerTests
         Assert.IsTrue(task.Task.IsCanceled);
         Assert.IsTrue(client.PromptTasks.IsEmpty);
     }
+
+    [TestMethod]
+    public async Task CancelledWait_InterruptsServerBeforeThrowing()
+    {
+        var gate = new TaskCompletionSource();
+        server.ReplayGate = gate.Task;
+        using var cts = new CancellationTokenSource();
+        var task = await client.QueuePromptAsync(Graph(), cts.Token);
+        var wait = client.WaitForPromptAsync(task, cts.Token);
+
+        cts.Cancel();
+        await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => wait.WaitAsync(Timeout));
+        gate.SetResult();
+
+        Assert.AreEqual(1, server.InterruptCount);
+        Assert.IsTrue(client.PromptTasks.IsEmpty);
+    }
+
+    /// <summary>
+    /// The Generate command cancels the previous run's token when it next executes, and ComfyUI's
+    /// /interrupt stops whichever prompt is running.
+    /// </summary>
+    [TestMethod]
+    public async Task CancelAfterFailedPrompt_DoesNotInterruptServer()
+    {
+        server.PromptScript = "runtime_error";
+        using var cts = new CancellationTokenSource();
+        var task = await client.QueuePromptAsync(Graph(), cts.Token);
+        await Assert.ThrowsExceptionAsync<ComfyNodeException>(() =>
+            client.WaitForPromptAsync(task, cts.Token).WaitAsync(Timeout)
+        );
+
+        cts.Cancel();
+        server.PromptScript = "success";
+        var nextTask = await client.QueuePromptAsync(Graph());
+        await client.WaitForPromptAsync(nextTask).WaitAsync(Timeout);
+
+        Assert.AreEqual(0, server.InterruptCount);
+    }
+
+    [TestMethod]
+    public async Task CancelledWhileQueuing_InterruptsServer()
+    {
+        // Every message is replayed before the response, so the prompt is running while /prompt waits
+        server.ResponseDelay = TimeSpan.FromSeconds(3);
+        using var cts = new CancellationTokenSource();
+        var queue = client.QueuePromptAsync(Graph(), cts.Token);
+        while (server.ReceivedPrompts.IsEmpty)
+        {
+            await Task.Delay(10);
+        }
+
+        cts.Cancel();
+        await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => queue.WaitAsync(Timeout));
+
+        Assert.AreEqual(1, server.InterruptCount);
+        Assert.IsTrue(client.PromptTasks.IsEmpty);
+    }
 }

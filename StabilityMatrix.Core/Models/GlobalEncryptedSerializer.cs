@@ -241,13 +241,13 @@ public static class GlobalEncryptedSerializer
                     passwordByteArray[i] = Marshal.ReadByte(ptr, i);
                 }
 
-                using var rfc2898 = new Rfc2898DeriveBytes(
+                return Rfc2898DeriveBytes.Pbkdf2(
                     passwordByteArray,
                     salt,
                     iterations,
-                    HashAlgorithmName.SHA512
+                    HashAlgorithmName.SHA512,
+                    keyLength
                 );
-                return rfc2898.GetBytes(keyLength);
             }
             finally
             {

@@ -333,7 +333,6 @@ public sealed class App : Application
             }
             else if (Compat.IsLinux)
             {
-                // For Chinese locales, prioritize CJK-capable fonts first
                 if (Cultures.Current?.Name is "zh-Hans" or "zh-Hant")
                 {
                     // Common Chinese fonts on Linux systems
@@ -342,16 +341,13 @@ public sealed class App : Application
                     fonts.Add("Source Han Sans");
                     fonts.Add("WenQuanYi Micro Hei");
                     fonts.Add("WenQuanYi Zen Hei");
+                    fonts.Add(FontFamily.Default.Name);
+
+                    return new FontFamily(string.Join(",", fonts));
                 }
 
-                // Add common Linux fonts
-                fonts.Add("Ubuntu");
-                fonts.Add("DejaVu Sans");
-
-                // Fallback to system default
-                fonts.Add(FontFamily.Default.Name);
-
-                return new FontFamily(string.Join(",", fonts));
+                // Distro default fonts vary (often DejaVu Sans), so use the Inter bundled by WithInterFont().
+                return new FontFamily("fonts:Inter#Inter");
             }
             else
             {
@@ -478,9 +474,10 @@ public sealed class App : Application
             provider.GetRequiredService<INavigationService<MainWindowViewModel>>(),
             provider.GetRequiredService<INavigationService<SettingsViewModel>>(),
             provider.GetRequiredService<IDocumentationNavigationService>(),
-            provider.GetRequiredService<IDistributedSubscriber<string, Uri>>(),
+            provider.GetRequiredService<Lazy<IDistributedSubscriber<string, Uri>>>(),
             provider.GetRequiredService<IUvCacheService>(),
-            provider.GetRequiredService<IUvCachePurgeRunner>()
+            provider.GetRequiredService<IUvCachePurgeRunner>(),
+            provider.GetRequiredService<RunningPackageService>()
         )
         {
             Pages =
@@ -989,12 +986,9 @@ public sealed class App : Application
         }
     }
 
-    private static TaskDialog CreateExitConfirmDialog()
+    private static TaskDialog CreateExitConfirmDialog(string detail)
     {
-        var dialog = DialogHelper.CreateTaskDialog(
-            Languages.Resources.Label_ConfirmExit,
-            Languages.Resources.Label_ConfirmExitDetail
-        );
+        var dialog = DialogHelper.CreateTaskDialog(Languages.Resources.Label_ConfirmExit, detail);
 
         dialog.ShowProgressBar = false;
         dialog.FooterVisibility = TaskDialogFooterVisibility.Never;
@@ -1021,7 +1015,11 @@ public sealed class App : Application
         if (!isExitConfirmed && !isAsyncDisposeStarted && serviceProvider is not null)
         {
             var runningPackageService = serviceProvider.GetRequiredService<RunningPackageService>();
-            if (runningPackageService.RunningPackages.Count > 0)
+            var hasRunningModifications = serviceProvider
+                .GetRequiredService<ProgressManagerViewModel>()
+                .HasRunningPackageModifications;
+
+            if (runningPackageService.RunningPackages.Count > 0 || hasRunningModifications)
             {
                 e.Cancel = true;
 
@@ -1035,7 +1033,11 @@ public sealed class App : Application
                     {
                         try
                         {
-                            var dialog = CreateExitConfirmDialog();
+                            var dialog = CreateExitConfirmDialog(
+                                hasRunningModifications
+                                    ? Languages.Resources.Label_ConfirmExitDetail_InProgress
+                                    : Languages.Resources.Label_ConfirmExitDetail
+                            );
                             if (
                                 (TaskDialogStandardResult)await dialog.ShowAsync(true)
                                 == TaskDialogStandardResult.Yes

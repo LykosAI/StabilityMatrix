@@ -3,6 +3,8 @@ using Injectio.Attributes;
 using StabilityMatrix.Core.Helper;
 using StabilityMatrix.Core.Helper.Cache;
 using StabilityMatrix.Core.Helper.HardwareInfo;
+using StabilityMatrix.Core.Models;
+using StabilityMatrix.Core.Models.FileInterfaces;
 using StabilityMatrix.Core.Models.Progress;
 using StabilityMatrix.Core.Models.Rocm;
 using StabilityMatrix.Core.Processes;
@@ -45,15 +47,105 @@ public class Reforge(
     public override PackageType PackageType => PackageType.SdInference;
     public override PyVersion RecommendedPythonVersion => Python.PyInstallationManager.Python_3_12_10;
 
-    private const string StableDiffusionRepoOverride =
-        "https://github.com/joypaul162/Stability-AI-stablediffusion.git";
+    public override Dictionary<SharedFolderType, IReadOnlyList<string>> SharedFolders =>
+        new()
+        {
+            [SharedFolderType.StableDiffusion] = ["models/Stable-diffusion/sd"],
+            [SharedFolderType.Lora] = ["models/Lora"],
+            [SharedFolderType.LyCORIS] = ["models/LyCORIS"],
+            [SharedFolderType.ESRGAN] = ["models/ESRGAN"],
+            [SharedFolderType.GFPGAN] = ["models/GFPGAN"],
+            [SharedFolderType.RealESRGAN] = ["models/RealESRGAN"],
+            [SharedFolderType.SwinIR] = ["models/SwinIR"],
+            [SharedFolderType.ApproxVAE] = ["models/VAE-approx"],
+            [SharedFolderType.VAE] = ["models/VAE"],
+            [SharedFolderType.DeepDanbooru] = ["models/deepbooru"],
+            [SharedFolderType.Karlo] = ["models/karlo"],
+            [SharedFolderType.Embeddings] = ["embeddings"],
+            [SharedFolderType.Hypernetwork] = ["models/hypernetworks"],
+            [SharedFolderType.ControlNet] = ["models/ControlNet/ControlNet"],
+            [SharedFolderType.Codeformer] = ["models/Codeformer"],
+            [SharedFolderType.LDSR] = ["models/LDSR"],
+            [SharedFolderType.AfterDetailer] = ["models/adetailer"],
+            [SharedFolderType.T2IAdapter] = ["models/ControlNet/T2IAdapter"],
+            [SharedFolderType.IpAdapter] = ["models/ipadapter/IpAdapter"],
+            [SharedFolderType.IpAdapters15] = ["models/ipadapter/IpAdapters15"],
+            [SharedFolderType.IpAdaptersXl] = ["models/ipadapter/IpAdaptersXl"],
+            [SharedFolderType.SVD] = ["models/svd"],
+            [SharedFolderType.TextEncoders] = ["models/text_encoders"],
+            [SharedFolderType.DiffusionModels] = ["models/diffusion_models"],
+            [SharedFolderType.ClipVision] = ["models/clip_vision"],
+            [SharedFolderType.ModelPatches] = ["models/model_patches"],
+            [SharedFolderType.LatentUpscaleModels] = ["models/latent_upscale_models"],
+            [SharedFolderType.AudioEncoders] = ["models/audio_encoders"],
+            [SharedFolderType.GeometryEstimation] = ["models/geometry_estimation"],
+            [SharedFolderType.BackgroundRemoval] = ["models/background_removal"],
+        };
+
+    private static readonly string[] ObsoleteSharedFolderPaths =
+    [
+        "models/Stable-diffusion/unet",
+        "models/text_encoder",
+        "models/controlnet/ControlNet",
+        "models/controlnet/T2IAdapter",
+        "models/controlnet/IpAdapter",
+        "models/controlnet/DiffusersIpAdapters",
+        "models/controlnet/DiffusersIpAdaptersXL",
+    ];
+
+    public override async Task SetupModelFolders(
+        DirectoryPath installDirectory,
+        SharedFolderMethod sharedFolderMethod
+    )
+    {
+        await RemoveObsoleteSharedFolderLinks(installDirectory).ConfigureAwait(false);
+        await base.SetupModelFolders(installDirectory, sharedFolderMethod).ConfigureAwait(false);
+    }
+
+    public override async Task RemoveModelFolderLinks(
+        DirectoryPath installDirectory,
+        SharedFolderMethod sharedFolderMethod
+    )
+    {
+        await base.RemoveModelFolderLinks(installDirectory, sharedFolderMethod).ConfigureAwait(false);
+        await RemoveObsoleteSharedFolderLinks(installDirectory).ConfigureAwait(false);
+    }
+
+    private async Task RemoveObsoleteSharedFolderLinks(DirectoryPath installDirectory)
+    {
+        var currentPaths = SharedFolders!
+            .Values.SelectMany(paths => paths)
+            .Select(path => path.Replace('\\', '/'))
+            .ToHashSet(Compat.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+        foreach (var relativePath in ObsoleteSharedFolderPaths)
+        {
+            var normalized = relativePath.Replace('\\', '/');
+            if (currentPaths.Contains(normalized))
+            {
+                continue;
+            }
+
+            var link = installDirectory.JoinDir(relativePath);
+            if (!link.Exists || !link.IsSymbolicLink)
+            {
+                continue;
+            }
+
+            await link.DeleteAsync(false).ConfigureAwait(false);
+        }
+    }
 
     public override List<LaunchOptionDefinition> LaunchOptions
     {
         get
         {
             var baseLaunchOptions = new List<LaunchOptionDefinition>(base.LaunchOptions);
+            baseLaunchOptions.RemoveAll(option =>
+                option.Name is "Pin Shared Memory" or "CUDA Stream" or "No half-precision VAE"
+            );
             var extrasIndex = baseLaunchOptions.FindIndex(x => x.Name == LaunchOptionDefinition.Extras.Name);
+            var insertIndex = extrasIndex >= 0 ? extrasIndex : baseLaunchOptions.Count;
 
             // Adjust inherited launch defaults for the Windows ROCm path before inserting reForge-specific options.
             // Makes the reForge-specific attention options visible in the UI and leaves them unset by default
@@ -63,17 +155,57 @@ public class Reforge(
                 rocmPackageHelper
             );
 
-            baseLaunchOptions.Insert(
-                extrasIndex >= 0 ? extrasIndex : baseLaunchOptions.Count,
-                new LaunchOptionDefinition
-                {
-                    Name = "Cross Attention Method",
-                    Type = LaunchOptionType.Bool,
-                    InitialValue = ReforgeWindowsRocmProfile.Default.GetPreferredCrossAttentionArgument(
-                        rocmPackageHelper
-                    ),
-                    Options = ["--attention-split", "--attention-quad", "--attention-pytorch"],
-                }
+            baseLaunchOptions.InsertRange(
+                insertIndex,
+                [
+                    new LaunchOptionDefinition
+                    {
+                        Name = "VRAM Headroom",
+                        Type = LaunchOptionType.String,
+                        DefaultValue = "0",
+                        Description = "Extra VRAM in GB for dynamic VRAM to keep free",
+                        Options = ["--vram-headroom"],
+                    },
+                    new LaunchOptionDefinition
+                    {
+                        Name = "Attention Kernel",
+                        Type = LaunchOptionType.Bool,
+                        InitialValue = ReforgeWindowsRocmProfile.Default.GetPreferredCrossAttentionArgument(
+                            rocmPackageHelper
+                        ),
+                        MaxSelectedOptions = 1,
+                        Options =
+                        [
+                            "--attention-split",
+                            "--attention-quad",
+                            "--attention-pytorch",
+                            "--xformers",
+                            "--use-flash-attention",
+                            "--use-sage-attention",
+                            "--use-ck-attention",
+                        ],
+                    },
+                    new LaunchOptionDefinition
+                    {
+                        Name = "VAE Precision",
+                        Type = LaunchOptionType.Bool,
+                        InitialValue = Compat.IsMacOS ? "--vae-in-fp32" : null,
+                        MaxSelectedOptions = 1,
+                        Options = ["--vae-in-fp32", "--vae-in-fp16", "--vae-in-bf16"],
+                    },
+                    new LaunchOptionDefinition
+                    {
+                        Name = "Memory Management",
+                        Type = LaunchOptionType.Bool,
+                        Description = "Use for troubleshooting or compatibility.",
+                        Options =
+                        [
+                            "--disable-dynamic-vram",
+                            "--disable-pinned-memory",
+                            "--disable-async-offload",
+                        ],
+                    },
+                ]
             );
 
             return baseLaunchOptions;
@@ -164,11 +296,21 @@ public class Reforge(
         InstallPackageOptions options
     ) => ForgeDependencies.PrepareReforge(installLocation, options.PythonOptions.PythonVersion);
 
-    protected override string TorchVersionSpec => "==2.9.0";
+    protected override string GetTorchVersionSpec(TorchIndex torchIndex, bool isLegacyNvidia) =>
+        torchIndex == TorchIndex.Cuda
+            ? isLegacyNvidia
+                ? "==2.14.1"
+                : "==2.15.0"
+            : base.GetTorchVersionSpec(torchIndex, isLegacyNvidia);
 
-    // The rocm7.2 index has no torch 2.9.x, so with the ==2.9.0 pin pip would fall back to the
-    // CUDA wheel from PyPI on Linux AMD installs (#1669). rocm6.4 hosts 2.9.0+rocm6.4.
-    protected override string RocmIndexName => "rocm6.4";
+    protected override string GetTorchvisionVersionSpec(TorchIndex torchIndex, bool isLegacyNvidia) =>
+        torchIndex == TorchIndex.Cuda
+            ? isLegacyNvidia
+                ? "==0.29.1"
+                : "==0.29.2"
+            : base.GetTorchvisionVersionSpec(torchIndex, isLegacyNvidia);
+
+    protected override string GetCudaIndex(bool isLegacyNvidia) => isLegacyNvidia ? "cu126" : "cu134";
 
     protected override ImmutableDictionary<string, string> GetEnvVars(
         ImmutableDictionary<string, string> env,
@@ -178,7 +320,13 @@ public class Reforge(
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
 
         env = base.GetEnvVars(env, installedPackage);
-        env = env.SetItem("STABLE_DIFFUSION_REPO", StableDiffusionRepoOverride);
+        // Current reForge no longer clones the old repositories, so remove the inherited A3WebUI URL.
+        env = env.Remove("STABLE_DIFFUSION_REPO");
+
+        if (Compat.IsMacOS)
+        {
+            env = env.SetItem("PYTORCH_ENABLE_MPS_FALLBACK", "1");
+        }
 
         if (!rocmPackageHelper.ShouldApplyWindowsLaunchEnvironment(selectedTorchIndex))
         {

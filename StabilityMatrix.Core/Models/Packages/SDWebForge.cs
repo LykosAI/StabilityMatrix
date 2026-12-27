@@ -60,6 +60,13 @@ public class SDWebForge(
     /// </summary>
     protected virtual string RocmIndexName => "rocm7.2";
 
+    protected virtual string GetTorchVersionSpec(TorchIndex torchIndex, bool isLegacyNvidia) =>
+        TorchVersionSpec;
+
+    protected virtual string GetTorchvisionVersionSpec(TorchIndex torchIndex, bool isLegacyNvidia) => " ";
+
+    protected virtual string GetCudaIndex(bool isLegacyNvidia) => isLegacyNvidia ? "cu126" : "cu128";
+
     public override List<LaunchOptionDefinition> LaunchOptions =>
         [
             new()
@@ -195,9 +202,9 @@ public class SDWebForge(
         {
             PrePipInstallArgs = ["joblib"],
             RequirementsFilePaths = requirementsPaths,
-            TorchVersion = TorchVersionSpec,
-            TorchvisionVersion = " ",
-            CudaIndex = isLegacyNvidia ? "cu126" : "cu128",
+            TorchVersion = GetTorchVersionSpec(torchIndex, isLegacyNvidia),
+            TorchvisionVersion = GetTorchvisionVersionSpec(torchIndex, isLegacyNvidia),
+            CudaIndex = GetCudaIndex(isLegacyNvidia),
             RocmIndex = RocmIndexName,
             ExtraPipArgs = [dependencies.Clip],
             PostInstallPipArgs = ["numpy==1.26.4", dependencies.Setuptools],

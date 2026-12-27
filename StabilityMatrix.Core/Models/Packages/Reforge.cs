@@ -136,9 +136,6 @@ public class Reforge(
         }
     }
 
-    private const string StableDiffusionRepoOverride =
-        "https://github.com/joypaul162/Stability-AI-stablediffusion.git";
-
     public override List<LaunchOptionDefinition> LaunchOptions
     {
         get
@@ -323,7 +320,8 @@ public class Reforge(
         var selectedTorchIndex = installedPackage.PreferredTorchIndex ?? GetRecommendedTorchVersion();
 
         env = base.GetEnvVars(env, installedPackage);
-        env = env.SetItem("STABLE_DIFFUSION_REPO", StableDiffusionRepoOverride);
+        // Current reForge no longer clones the old repositories, so remove the inherited A3WebUI URL.
+        env = env.Remove("STABLE_DIFFUSION_REPO");
 
         if (Compat.IsMacOS)
         {

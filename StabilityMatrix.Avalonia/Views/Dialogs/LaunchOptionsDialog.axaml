@@ -87,6 +87,13 @@
                                         FontWeight="Bold"
                                         Text="{Binding Title}"
                                         TextWrapping="Wrap" />
+                                    <TextBlock
+                                        Margin="0,0,0,8"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        IsVisible="{Binding Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                        Text="{Binding Description}"
+                                        TextWrapping="Wrap" />
                                     <ItemsControl ItemsSource="{Binding Options}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -121,6 +128,13 @@
                                         FontWeight="Bold"
                                         Text="{Binding Title}"
                                         TextWrapping="Wrap" />
+                                    <TextBlock
+                                        Margin="0,0,0,8"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        IsVisible="{Binding Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                        Text="{Binding Description}"
+                                        TextWrapping="Wrap" />
                                     <ItemsControl ItemsSource="{Binding Options}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -153,6 +167,13 @@
                                         FontSize="16"
                                         FontWeight="Bold"
                                         Text="{Binding Title}"
+                                        TextWrapping="Wrap" />
+                                    <TextBlock
+                                        Margin="0,0,0,8"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        IsVisible="{Binding Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                        Text="{Binding Description}"
                                         TextWrapping="Wrap" />
                                     <StackPanel IsVisible="{Binding !IsSingleSelect}" Orientation="Horizontal">
                                         <ItemsControl ItemsSource="{Binding Options}">

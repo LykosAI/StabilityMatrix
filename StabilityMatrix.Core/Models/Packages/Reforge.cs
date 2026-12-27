@@ -144,7 +144,11 @@ public class Reforge(
         get
         {
             var baseLaunchOptions = new List<LaunchOptionDefinition>(base.LaunchOptions);
+            baseLaunchOptions.RemoveAll(option =>
+                option.Name is "Pin Shared Memory" or "CUDA Stream" or "No half-precision VAE"
+            );
             var extrasIndex = baseLaunchOptions.FindIndex(x => x.Name == LaunchOptionDefinition.Extras.Name);
+            var insertIndex = extrasIndex >= 0 ? extrasIndex : baseLaunchOptions.Count;
 
             // Adjust inherited launch defaults for the Windows ROCm path before inserting reForge-specific options.
             // Makes the reForge-specific attention options visible in the UI and leaves them unset by default
@@ -154,17 +158,57 @@ public class Reforge(
                 rocmPackageHelper
             );
 
-            baseLaunchOptions.Insert(
-                extrasIndex >= 0 ? extrasIndex : baseLaunchOptions.Count,
-                new LaunchOptionDefinition
-                {
-                    Name = "Cross Attention Method",
-                    Type = LaunchOptionType.Bool,
-                    InitialValue = ReforgeWindowsRocmProfile.Default.GetPreferredCrossAttentionArgument(
-                        rocmPackageHelper
-                    ),
-                    Options = ["--attention-split", "--attention-quad", "--attention-pytorch"],
-                }
+            baseLaunchOptions.InsertRange(
+                insertIndex,
+                [
+                    new LaunchOptionDefinition
+                    {
+                        Name = "VRAM Headroom",
+                        Type = LaunchOptionType.String,
+                        DefaultValue = "0",
+                        Description = "Extra VRAM in GB for dynamic VRAM to keep free",
+                        Options = ["--vram-headroom"],
+                    },
+                    new LaunchOptionDefinition
+                    {
+                        Name = "Attention Kernel",
+                        Type = LaunchOptionType.Bool,
+                        InitialValue = ReforgeWindowsRocmProfile.Default.GetPreferredCrossAttentionArgument(
+                            rocmPackageHelper
+                        ),
+                        MaxSelectedOptions = 1,
+                        Options =
+                        [
+                            "--attention-split",
+                            "--attention-quad",
+                            "--attention-pytorch",
+                            "--xformers",
+                            "--use-flash-attention",
+                            "--use-sage-attention",
+                            "--use-ck-attention",
+                        ],
+                    },
+                    new LaunchOptionDefinition
+                    {
+                        Name = "VAE Precision",
+                        Type = LaunchOptionType.Bool,
+                        InitialValue = Compat.IsMacOS ? "--vae-in-fp32" : null,
+                        MaxSelectedOptions = 1,
+                        Options = ["--vae-in-fp32", "--vae-in-fp16", "--vae-in-bf16"],
+                    },
+                    new LaunchOptionDefinition
+                    {
+                        Name = "Memory Management",
+                        Type = LaunchOptionType.Bool,
+                        Description = "Use for troubleshooting or compatibility.",
+                        Options =
+                        [
+                            "--disable-dynamic-vram",
+                            "--disable-pinned-memory",
+                            "--disable-async-offload",
+                        ],
+                    },
+                ]
             );
 
             return baseLaunchOptions;
@@ -280,6 +324,11 @@ public class Reforge(
 
         env = base.GetEnvVars(env, installedPackage);
         env = env.SetItem("STABLE_DIFFUSION_REPO", StableDiffusionRepoOverride);
+
+        if (Compat.IsMacOS)
+        {
+            env = env.SetItem("PYTORCH_ENABLE_MPS_FALLBACK", "1");
+        }
 
         if (!rocmPackageHelper.ShouldApplyWindowsLaunchEnvironment(selectedTorchIndex))
         {

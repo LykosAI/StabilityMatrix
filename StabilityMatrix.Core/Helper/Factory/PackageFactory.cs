@@ -287,6 +287,14 @@ public class PackageFactory : IPackageFactory
                 pyInstallationManager,
                 pipWheelService
             ),
+            "nyxdiffusion" => new NyxDiffusion(
+                githubApiCache,
+                settingsManager,
+                downloadService,
+                prerequisiteHelper,
+                pyInstallationManager,
+                pipWheelService
+            ),
             "Omnichar" => new Omnichar(
                 githubApiCache,
                 settingsManager,

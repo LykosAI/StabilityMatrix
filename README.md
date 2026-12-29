@@ -34,6 +34,7 @@
 [simplesdxl]: https://github.com/metercai/SimpleSDXL/
 [fluxgym]: https://github.com/cocktailpeanut/fluxgym
 [fizgig]: https://github.com/shootthesound/Fizgig
+[nyxdiffusion]: https://github.com/KazeKaze93/nyxdiffusion
 [omnichar]: https://github.com/omnichar/OmniChar
 [cogvideo]: https://github.com/THUDM/CogVideo
 [cogstudio]: https://github.com/pinokiofactory/cogstudio
@@ -59,6 +60,7 @@ See the [documentation index](docs/README.md) for installation, package manageme
   - [Fooocus][fooocus], [Fooocus MRE][fooocus-mre], [Fooocus ControlNet SDXL][fooocus-controlnet], [Ruined Fooocus][ruined-fooocus], [Fooocus - mashb1t's 1-Up Edition][fooocus-mashb1t], [SimpleSDXL][simplesdxl]
   - [ComfyUI][comfy]
   - [SwarmUI][swarmui]
+  - [NyxDiffusion][nyxdiffusion]
   - [Omnichar Studio][omnichar]
   - [VoltaML][voltaml]
   - [InvokeAI][invokeai]

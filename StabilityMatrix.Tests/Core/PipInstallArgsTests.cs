@@ -1,4 +1,5 @@
-﻿using StabilityMatrix.Core.Processes;
+﻿using StabilityMatrix.Core.Models.Packages;
+using StabilityMatrix.Core.Processes;
 using StabilityMatrix.Core.Python;
 
 namespace StabilityMatrix.Tests.Core;
@@ -6,6 +7,26 @@ namespace StabilityMatrix.Tests.Core;
 [TestClass]
 public class PipInstallArgsTests
 {
+    [TestMethod]
+    public void FluxGymDefersDiffusersAndTransformersUntilAfterRequirements()
+    {
+        const string sdScripts = """
+            diffusers[torch]==0.32.1
+            transformers==4.54.1
+            safetensors==0.4.5
+            """;
+        const string fluxGym = """
+            diffusers==0.38.0
+            transformers==4.49.0
+            """;
+
+        var args = new PipInstallArgs()
+            .WithParsedFromRequirementsTxt(sdScripts, FluxGym.RequirementsExcludePattern)
+            .WithParsedFromRequirementsTxt(fluxGym, FluxGym.RequirementsExcludePattern);
+
+        Assert.AreEqual("safetensors==0.4.5", args.ToString());
+    }
+
     [TestMethod]
     public void TestGetTorch()
     {

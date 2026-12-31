@@ -29,6 +29,11 @@ public class FluxGym(
         pipWheelService
     )
 {
+    // FluxGym and sd-scripts pin incompatible versions of diffusers and transformers.
+    // Install the pair compatible with sd-scripts' safetensors==0.4.5 via PostInstallPipArgs.
+    internal const string RequirementsExcludePattern =
+        "(diffusers(?:\\[torch\\])?==.+|git\\+https://github\\.com/huggingface/diffusers\\.git|torch|torchvision|torchaudio|xformers|bitsandbytes|transformers.*|-e\\s\\.)";
+
     public override string Name => "FluxGym";
     public override string DisplayName { get; set; } = "FluxGym";
     public override string Author => "cocktailpeanut";
@@ -121,16 +126,7 @@ public class FluxGym(
         var config = new PipInstallConfig
         {
             RequirementsFilePaths = ["sd-scripts/requirements.txt", "requirements.txt"],
-            // The fluxgym and sd-scripts requirements conflict on several pins, so we exclude the
-            // conflicting entries here and reinstall known-good versions via PostInstallPipArgs:
-            //  - diffusers: fluxgym pins an unpinned git+HEAD build (now resolves to a dev release
-            //    requiring safetensors>=0.8.0rc0) while sd-scripts pins safetensors==0.4.5, which is
-            //    unsatisfiable. Exclude both the git HEAD and the sd-scripts diffusers[torch]==0.32.1.
-            //  - transformers: fluxgym pins 4.49.0 and sd-scripts pins 4.54.1, also unsatisfiable.
-            // We then install the known-good diffusers[torch]==0.32.1 (compatible with safetensors
-            // 0.4.5) and transformers==4.54.1 after the requirements step.
-            RequirementsExcludePattern =
-                "(diffusers\\[torch\\]==0.32.1|git\\+https://github\\.com/huggingface/diffusers\\.git|torch|torchvision|torchaudio|xformers|bitsandbytes|transformers.*|-e\\s\\.)",
+            RequirementsExcludePattern = RequirementsExcludePattern,
             TorchaudioVersion = " ",
             CudaIndex = isLegacyNvidiaGpu ? "cu126" : "cu128",
             ExtraPipArgs = ["bitsandbytes>=0.46.0"],
